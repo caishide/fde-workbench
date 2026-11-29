@@ -181,11 +181,15 @@ def mentor_queue(session: Session, *, user: User) -> dict[str, Any]:
         package = session.get(DeliveryPackage, package_id)
         if package is None:
             continue
+        solution = session.get(ProjectSolution, package.solution_id)
+        project = session.get(Project, package.project_id)
+        if solution is None or project is None:
+            continue  # 悬挂指针（FK 完整性外）不投影，跳过而非带 None 下探
         teaching_cases.append(
             serialize_package_whitelist(
                 package,
-                solution=session.get(ProjectSolution, package.solution_id),
-                project=session.get(Project, package.project_id),
+                solution=solution,
+                project=project,
                 workbench_manifest=_workbench_manifest(session, package),
             )
         )
