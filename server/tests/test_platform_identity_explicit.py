@@ -47,10 +47,12 @@ def test_admin_is_platform_regardless(db_session):
 
 
 def test_personal_org_is_created_per_registration(db_session):
-    """个人主体一人一 org：enterprise 类型、无主体键、名含用户名。"""
-    org = _create_personal_org(db_session, "alice")
+    """个人主体一人一 org：enterprise 类型、无主体键、名含用户名、标记「本人自建」。"""
+    org = _create_personal_org(db_session, "alice", "u-alice")
     db_session.flush()
     assert org.id is not None
     assert org.org_type == "enterprise"
     assert org.subject_key is None
     assert "alice" in org.name
+    # 「本人自建」标记：受邀加入他人企业 org 时靠它把空壳个人 org 与企业账号区分开
+    assert org.created_by_user_id == "u-alice"

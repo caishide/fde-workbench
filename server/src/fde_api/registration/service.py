@@ -259,13 +259,23 @@ def _get_or_create_enterprise_org(
     return org
 
 
-def _create_personal_org(session: Session, username: str) -> Org:
+def _create_personal_org(session: Session, username: str, owner_user_id: str) -> Org:
     """F2：为个人主体注册者建**独立** org（一人一 org；无主体键）。
 
     org 名＝「个人主体 · <username>」——username 全局唯一 ⇒ 撞 uq_orgs_name 只可能是
     并发同名注册，统一 409（与 _get_or_create_enterprise_org 同口径，不自动改名）。
+
+    ``created_by_user_id`` 记录**本人自建**——这是「个人 org」与「企业 org」的唯一
+    可判别标记（企业 org 一律带 subject_key）：受邀加入他人企业 org 时，靠它把
+    「本人自建的空壳 org」与「已归属企业的账号」区分开（见 enterprise_service
+    的 accept_invitation 放行口径）。
     """
-    org = Org(org_type=ORG_TYPE_ENTERPRISE, name=f"个人主体 · {username}", subject_key=None)
+    org = Org(
+        org_type=ORG_TYPE_ENTERPRISE,
+        name=f"个人主体 · {username}",
+        subject_key=None,
+        created_by_user_id=owner_user_id,
+    )
     session.add(org)
     try:
         session.flush()
@@ -346,7 +356,7 @@ def register_account(
             org_id=None,
             registration_state="pending_email",
         )
-        org = _create_personal_org(session, user.username)
+        org = _create_personal_org(session, user.username, user.id)
         user.org_id = org.id
         user.is_platform_user = False
         data = {
