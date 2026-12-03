@@ -1,6 +1,11 @@
-# Changelog
+## [未发布] — 注册管理员通知补强：三态行为钉＋正文带注册方邮箱（2026-12-03）
 
-本文件记录 FDE Workbench 开源版本的主要变化。版本号遵循语义化版本规范；首次公开源码版本为 `v0.1.0`。
+- 补齐 PR #626（管理员邮件通知）审查的四项缺口。另经源码核实，SMTP 的连接与 TLS 异常已转换为 `MailingServiceError`，由通知函数捕获并返回 `{"status":"failed"}`；这条异常路径不另改。
+- NEW `server/tests/test_registration_admin_notice.py` 三态行为钉：**sent**（每单新注册恰发一封，正文含入口/账号名/联系邮箱/状态/编号）、**skipped**（`FDE_REGISTRATION_ADMIN_NOTIFY_EMAIL` 留空＝零通知且验证邮件照发）、**best-effort**（`send_email` 抛 `MailingServiceError` ⇒ 注册仍 201、账号已建、验证邮件不受影响——docstring 承诺首次落测试）。
+- 通知正文补「联系邮箱」行（取注册返回体 `data["email"]`，缺失显示 `-`）——管理员收到通知不再需要查库即可联系注册方。
+- `server/.env.example` 补 `FDE_REGISTRATION_ADMIN_NOTIFY_EMAIL` 键（注释态）——部署面从此键在案可考，不再只存在于交接记录。
+- AGENTS 注册面纪律第④条登记 **2026-12-03 蔡工拍板「注册即活」对 §11-3「不得留空」的覆写**（生产部署态键置空＝四入口通过邮箱验证后直接 active，无前置人工审核；管理员通知在新注册提交后发送。代码缺省不变；原《注册制试用开闸行动清单》档未跟踪故不改原文，由本登记取代）。
+- 口径不变：零迁移零路由零表零蓝图；纯服务端测试与文案改动，桌面零改动不触发重打包。
 
 ## [未发布] — 跨栈 Redis 服务别名根治：compose 唯一主机名＋接管检查器歧义探针（2026-12-03）
 
