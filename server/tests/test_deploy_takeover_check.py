@@ -414,6 +414,7 @@ def test_parse_resolved_ips_and_network_ips():
         json.dumps({"net": {"IPAddress": "172.21.0.3"}})
     ) == {"172.21.0.3"}
     assert takeover.parse_network_ips(_MOUNTS_OK) is None  # 不是对象
+    assert takeover.parse_network_ips('{"truncated') is None  # JSON 行被截断 → 静默降级 None
     assert takeover.parse_network_ips("") is None
 
 
@@ -461,7 +462,7 @@ def test_live_redis_probe_degrades_to_warn_when_unavailable():
 def test_live_without_redis_url_warns_and_skips_probe():
     runner = _alias_runner(resolved="172.21.0.3\n", own_networks=None, with_redis_url=False)
     lines = _run_alias("fde-workbench", runner)
-    assert any("[WARN] 容器 env 无 FDE_REDIS_URL" in line for line in lines)
+    assert any("[WARN] 容器 env 无 FDE_REDIS_URL 或不可解析" in line for line in lines)
     assert not any("python" in c for c in runner.calls)
 
 

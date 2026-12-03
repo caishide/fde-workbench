@@ -259,7 +259,7 @@ def check_redis_alias(project: str, api: str, env_raw: str, runner) -> list[str]
     """
     target = redis_host_from_env(env_raw)
     if target is None:
-        return [f"[WARN] 容器 env 无 {REDIS_URL_KEY}（跳过 Redis 主机名歧义探针）"]
+        return [f"[WARN] 容器 env 无 {REDIS_URL_KEY} 或不可解析（跳过 Redis 主机名歧义探针）"]
     host, port = target
     try:
         ips = parse_resolved_ips(
@@ -306,7 +306,7 @@ def run_live_checks(
     mount_exists=os.path.isdir,
     platform: str = sys.platform,
 ) -> list[str]:
-    """live 模式两查：api 容器 migrations 挂载源在场＋容器 env 关键键在场。
+    """live 模式三查：api 容器 migrations 挂载源在场＋容器 env 关键键在场＋Redis 主机名歧义探针。
 
     ``runner`` 缺省＝真 docker（经 build_docker_cmd 装配）；注入形态＝
     ``runner(docker_args) -> stdout``（测试用假 runner，不触真 docker）。
