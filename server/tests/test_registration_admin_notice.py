@@ -17,7 +17,7 @@ from sqlalchemy import select
 
 from conftest import _FakeRedis
 from fde_api.auth.models import User
-from fde_api.mailing.service import MailingServiceError
+from fde_api.mailing.service import MailingServiceError, send_email
 
 REG_URL = "/api/v1/auth/register/{entry}"
 ADMIN_NOTIFY_EMAIL = "ops-admin@example.com"
@@ -94,29 +94,35 @@ def test_admin_notice_sent_with_contact_email(notice_client, notice_app):
     assert f"联系邮箱：{data['email']}" in notice["body"], "正文带注册方联系邮箱"
     assert f"账号名：{data['username']}" in notice["body"]
     assert "注册入口：founder" in notice["body"]
+    assert "当前状态：pending_email" in notice["body"]
     assert f"注册编号：{data['user_id']}" in notice["body"]
 
 
 @pytest.mark.parametrize("notice_app", [""], indirect=True)
 def test_admin_notice_skipped_when_unconfigured(notice_client, notice_app):
-    _register(notice_client)
+    data = _register(notice_client)
     fake = notice_app.extensions["registration_fake_ses"]
-    assert fake.calls, "验证邮件照发"
-    assert not _notice_calls(fake), "未配置管理员邮箱 ⇒ 零通知（skipped）"
+    assert [call["recipient"] for call in fake.calls] == [data["email"]], (
+        "未配置管理员邮箱时只发注册人的验证邮件"
+    )
 
 
 def test_admin_notice_failure_does_not_block_registration(
     notice_client, notice_app, monkeypatch, db_session
 ):
-    def _boom(**_kwargs):
-        raise MailingServiceError("throttle", "SMTP 连接失败。", 429)
+    failed_recipients = []
 
-    monkeypatch.setattr(
-        "fde_api.registration.service.send_email", _boom
-    )
+    def _send_email(**kwargs):
+        if kwargs["recipient"] == ADMIN_NOTIFY_EMAIL:
+            failed_recipients.append(kwargs["recipient"])
+            raise MailingServiceError("throttle", "SMTP 连接失败。", 429)
+        return send_email(**kwargs)
+
+    monkeypatch.setattr("fde_api.registration.service.send_email", _send_email)
     data = _register(notice_client)  # 内部断言 201 且验证邮件 sent
+    assert failed_recipients == [ADMIN_NOTIFY_EMAIL], "通知故障分支必须执行"
     fake = notice_app.extensions["registration_fake_ses"]
-    assert fake.calls, "验证邮件不受通知故障影响"
+    assert [call["recipient"] for call in fake.calls] == [data["email"]]
     user = db_session.execute(
         select(User).where(User.id == data["user_id"])
     ).scalar_one()
