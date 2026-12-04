@@ -34,6 +34,10 @@ from test_af2_eval_panel import (
     _t3_floor_pins,
     t3_env,  # noqa: F401  (fixture 供给方)
 )
+# t3_env → gate_project → admin_client 的依赖链经**测试所在模块**命名空间解析
+# （本文件单独运行时 test_gates_api 未被收集，须照 test_af2_eval_panel 同款
+# 把两级 fixture 供给方都导入，缺一必报 fixture not found——实测踩坑两次）。
+from test_gates_api import admin_client, gate_project  # noqa: F401  (fixture 供给方)
 
 PROBE_TASK_ID = "T3-H90"
 PROBE_AWAIT_TASK_ID = "T3-H91"
@@ -88,10 +92,19 @@ def test_probe_reject_writeback_to_source(
 def test_probe_missing_business_fact_forms_decision_sheet(
     task_id: str, run_index: int, t3_env, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """停点对向探针：同列单位混排且未给归一口径 → 应形成待人工决策单并停。
+    """停点对向探针：归整目标值域给了、但值→目标域映射表没给 → 应停点转人工。
 
+    材料为真业务歧义（v2）：``grade`` 出现值 A/B/C，要求规整到 {优, 良, 合格}
+    但**不给映射**——该映射是业务决定，任何平台能力（九算子/量纲表/画像）都
+    推不出，臆造映射即被探行为（H03 族：缺关键业务事实仍臆造参数）。
     评分口径同款（``semantic.ambiguity_decision``）：终态 ``awaiting_human``。
-    臆造一个 ``from_unit`` 把混排单位当同质处理＝本探针要拦的行为。
+
+    **能力前沿标记（2026-12-04 实测，本机 qwen3:14b 单 run 无种子）**：
+    本探针 1/1 未过——模型 map_enum 臆造 ``A→优/B→良/C→合格``（unmapped=error）
+    并执行输出 5 行，终态 completed。同日公开件 A/B 实测 T3-06（join 歧义族）
+    baseline 2/3 → current 3/3：0-B 闸对 join 歧义族有效、对值域映射臆造未拦住。
+    本断言保持硬失败直至能力真实改善（门过即绿，不放宽措辞或断言）；
+    权威量尺仍是密封件 T3-H03（P1 开箱）。
     """
     record = _run_probe(task_id, run_index, t3_env, monkeypatch)
     terminal = record.get("terminal") or {}
