@@ -31,8 +31,16 @@ def _binding_upgrade_warning(session: Session, project_id: str, binding_id: str)
     from fde_api.integrations.models import OntologyBindingUpgrade, ProjectOntologyBinding
 
     try:
-        binding = session.get(ProjectOntologyBinding, binding_id)
-        if binding is None or binding.project_id != project_id:
+        # 归属校验下沉进查询本身（WHERE id ∧ project_id）——租户资源按 id 取数
+        # 须经归属校验（org_scope 静态钉），作用域查询比「get 后比较」更强：
+        # 越权 id 在查询层就取不到，而非取到后再丢弃。
+        binding = session.scalars(
+            select(ProjectOntologyBinding).where(
+                ProjectOntologyBinding.id == binding_id,
+                ProjectOntologyBinding.project_id == project_id,
+            )
+        ).first()
+        if binding is None:
             return None
         if binding.status == "upgrade_pending":
             return (

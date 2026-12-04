@@ -50,17 +50,26 @@ class _FakeScalars:
 
 
 class _FakeSession:
-    """最小 session 替身：只实现预检用到的 ``get`` 与 ``scalars``。"""
+    """最小语句感知替身：只实现预检用到的 ``scalars``。
+
+    预检第 1 次 scalars＝绑定查询（归属过滤已在 SQL 里：WHERE id ∧ project_id，
+    org_scope 静态钉禁 session.get 按租户 id 直取）。替身按「编译后的 SQL 是否
+    含该绑定的 project_id」决定是否放行绑定行——跨项目绑定时真实查询取不到行，
+    替身同样取不到，从形状上钉住归属过滤在查询里而非事后比较。
+    """
 
     def __init__(self, *, binding: Any = None, pending: Any = None) -> None:
         self._binding = binding
         self._pending = pending
 
-    def get(self, model: Any, pk: Any) -> Any:
-        return self._binding
-
     def scalars(self, statement: Any) -> _FakeScalars:
-        return _FakeScalars([self._pending] if self._pending is not None else [])
+        sql = str(statement.compile(compile_kwargs={"literal_binds": True}))
+        if self._binding is not None and self._binding.project_id in sql:
+            return _FakeScalars([self._binding])
+        if self._pending is not None and self._binding is not None:
+            # 升级查询只在绑定行已取到后才发生（binding_id 已被归属查询证实）
+            return _FakeScalars([self._pending])
+        return _FakeScalars([])
 
 
 def _propose(
@@ -127,9 +136,6 @@ def test_precheck_failure_does_not_block_propose(monkeypatch: pytest.MonkeyPatch
     """预检自身异常（DB 故障等）→ 静默降级为主调用照常（预检是非关键路径）。"""
 
     class _BoomSession:
-        def get(self, model: Any, pk: Any) -> Any:
-            raise RuntimeError("db down")
-
         def scalars(self, statement: Any) -> Any:
             raise RuntimeError("db down")
 
