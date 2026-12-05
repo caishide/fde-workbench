@@ -218,9 +218,11 @@ def _serialize_user(user: User) -> dict[str, Any]:
     from fde_api.extensions import db  # noqa: PLC0415
     from fde_api.registration.models import UserRegistration  # noqa: PLC0415
 
-    registration_entry = db.session().scalar(
-        select(UserRegistration.entry).where(UserRegistration.user_id == user.id)
-    )
+    # H-05 会话纪律：with 形态（用毕即还池），不落裸赋值。
+    with db.session() as session:
+        registration_entry = session.scalar(
+            select(UserRegistration.entry).where(UserRegistration.user_id == user.id)
+        )
     return {
         "id": user.id,
         "username": user.username,
