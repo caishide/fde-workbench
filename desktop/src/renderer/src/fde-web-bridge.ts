@@ -80,6 +80,8 @@ function toUser(raw: unknown): UserDto | null {
     role: raw.role,
     mustChangePassword: raw.must_change_password,
     isActive: raw.is_active,
+    // R3·B-5：注册入口（可选字段——旧响应缺省 ⇒ null）。
+    registrationEntry: typeof raw.registration_entry === "string" ? raw.registration_entry : null,
   }
 }
 
