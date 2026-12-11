@@ -27,12 +27,8 @@ from fde_api.workbench.models import IndustryTemplate, IndustryTemplateVersion
 
 from conftest import INITIAL_PASSWORD
 
-# ── 诊断链路共用常量（与 test_diagnostics_lead_claims.py 保持一致）──────
+# _claim 在请求体中指定认领类型，与登录角色独立。
 from test_diagnostics_lead_claims import (
-    DIAGNOSTIC_READY,
-    FIRST_SCREEN_READY,
-    STAFF_IP,
-    TOKEN_HEADER,
     _accept,
     _claim,
     _lead,
@@ -72,7 +68,7 @@ def admin_headers(diag_app, db_session, settings):
 
 @pytest.fixture
 def member_headers(diag_app, db_session, settings):
-    _user, headers = _make_user(db_session, settings, role="r2_entrepreneur")
+    _user, headers = _make_user(db_session, settings, role="fde_engineer")
     return headers
 
 
@@ -139,13 +135,10 @@ def _make_project(client, headers, template, leader_user, **overrides):
 # ── 测试 1：认领生效 ⇒ lead_intakes 有 diag_claim 行 ──────────────────
 
 
-def test_accept_claim_creates_lead_intake(diag_client, db_session, settings):
+def test_accept_claim_creates_lead_intake(diag_client, db_session, member_headers, admin_headers):
     """认领生效（accept）时同事务写 lead_intakes(source='diag_claim')。"""
-    _user, member_hdrs = _make_user(db_session, settings, role="r2_entrepreneur")
-    _adm, admin_hdrs = _make_user(db_session, settings, role="admin")
-
     lead = _lead(diag_client)
-    claim_resp = _claim(diag_client, member_hdrs, lead["id"])
+    claim_resp = _claim(diag_client, member_headers, lead["id"])
     assert claim_resp.status_code == 201, claim_resp.get_json()
     claim = claim_resp.get_json()["data"]
 
@@ -155,7 +148,7 @@ def test_accept_claim_creates_lead_intake(diag_client, db_session, settings):
     ).all()
     assert before == []
 
-    accept_resp = _accept(diag_client, admin_hdrs, claim["id"], {"decision_note": "P3 测试通过"})
+    accept_resp = _accept(diag_client, admin_headers, claim["id"], {"decision_note": "P3 测试通过"})
     assert accept_resp.status_code == 200, accept_resp.get_json()
 
     # 认领生效后有且仅有一行
@@ -173,17 +166,14 @@ def test_accept_claim_creates_lead_intake(diag_client, db_session, settings):
 # ── 测试 2：认领驳回 ⇒ 不落线索行 ────────────────────────────────────────
 
 
-def test_reject_claim_does_not_create_lead_intake(diag_client, db_session, settings):
+def test_reject_claim_does_not_create_lead_intake(diag_client, db_session, member_headers, admin_headers):
     """认领驳回（reject）：事务原子性——线索行不落。"""
-    _user, member_hdrs = _make_user(db_session, settings, role="r2_entrepreneur")
-    _adm, admin_hdrs = _make_user(db_session, settings, role="admin")
-
     lead = _lead(diag_client)
-    claim_resp = _claim(diag_client, member_hdrs, lead["id"])
+    claim_resp = _claim(diag_client, member_headers, lead["id"])
     assert claim_resp.status_code == 201
     claim = claim_resp.get_json()["data"]
 
-    reject_resp = _reject(diag_client, admin_hdrs, claim["id"], {"decision_note": "不在范围"})
+    reject_resp = _reject(diag_client, admin_headers, claim["id"], {"decision_note": "不在范围"})
     assert reject_resp.status_code == 200, reject_resp.get_json()
 
     db_session.expire_all()
@@ -196,9 +186,14 @@ def test_reject_claim_does_not_create_lead_intake(diag_client, db_session, setti
 # ── 测试 3：同 USCC 已有行时合并 ──────────────────────────────────────────
 
 
-def test_accept_claim_merges_existing_uscc_intake(db_session):
+def test_accept_claim_merges_existing_uscc_intake(diag_client, db_session, member_headers):
     """record_diag_claim_lead：已有同 USCC 行时合并（计数递增 + 补写 diag_claim_id）。"""
     from fde_api.leads.service import record_diag_claim_lead
+
+    lead = _lead(diag_client)
+    claim = _claim(diag_client, member_headers, lead["id"])
+    assert claim.status_code == 201, claim.get_json()
+    claim_id = claim.get_json()["data"]["id"]
 
     test_uscc = "91330000MA2YTEST01"
     # 预置一行（contact_form 来源，模拟已有同 USCC 线索）
@@ -214,10 +209,9 @@ def test_accept_claim_merges_existing_uscc_intake(db_session):
     db_session.flush()
     original_id = existing.id
 
-    fake_claim_id = str(uuid4())
     result = record_diag_claim_lead(
         db_session,
-        diag_claim_id=fake_claim_id,
+        diag_claim_id=claim_id,
         contact_name="新联系人",
         contact_channel="new@example.com",
         subject_key=test_uscc,
@@ -228,7 +222,7 @@ def test_accept_claim_merges_existing_uscc_intake(db_session):
     # 返回的是原有行（合并）
     assert result.id == original_id
     assert result.submit_count == 2
-    assert result.diag_claim_id == fake_claim_id
+    assert result.diag_claim_id == claim_id
     assert result.contact_name == "新联系人"
 
     # 表中只有一行（无新增）
@@ -242,18 +236,15 @@ def test_accept_claim_merges_existing_uscc_intake(db_session):
 
 
 def test_create_project_with_lead_intake_id_converts_intake(
-    diag_client, db_session, settings, published_template
+    diag_client, db_session, settings, published_template, member_headers, admin_headers
 ):
     """立项携带 lead_intake_id ⇒ converted_type='project' + converted_id + status='converted'。"""
-    _user, member_hdrs = _make_user(db_session, settings, role="r2_entrepreneur")
-    _adm, admin_hdrs = _make_user(db_session, settings, role="admin")
-
     # 先走认领链路产生一个 pooled 的 diag_claim 行
     lead = _lead(diag_client)
-    claim_resp = _claim(diag_client, member_hdrs, lead["id"])
+    claim_resp = _claim(diag_client, member_headers, lead["id"])
     assert claim_resp.status_code == 201
     claim = claim_resp.get_json()["data"]
-    accept_resp = _accept(diag_client, admin_hdrs, claim["id"], {"decision_note": "P3 转化测试"})
+    accept_resp = _accept(diag_client, admin_headers, claim["id"], {"decision_note": "P3 转化测试"})
     assert accept_resp.status_code == 200
 
     db_session.expire_all()
