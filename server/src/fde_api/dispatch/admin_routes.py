@@ -28,10 +28,15 @@ from datetime import datetime, timezone
 from typing import Any
 
 from flask import Blueprint, g, jsonify, request
+from sqlalchemy import select
 
 from fde_api.auth.decorators import require_auth, require_role
 from fde_api.auth.models import ROLE_ADMIN, User
 from fde_api.dispatch.errors import DispatchServiceError
+from fde_api.dispatch.admission_service import (
+    activate_from_first_delivery,
+    review_admission,
+)
 from fde_api.dispatch.profiles import (
     can_manage_dispatch_profiles,
     enable_profile,
@@ -297,3 +302,63 @@ def record_settlement_paid_route(project_id: str, settlement_id: str):
 @require_role(ROLE_ADMIN)
 def record_settlement_input_invoice_route(project_id: str, settlement_id: str):
     return _run_settlement_action(project_id, settlement_id, "input-invoice")
+
+# ════════════════════════════════════════════════════════════════════════════
+# 交付者入池申请单——平台侧（审核 + 首单转正；衔接方案 §11.12 决策 1A/2A）
+# ════════════════════════════════════════════════════════════════════════════
+
+
+@admin_dispatch_blueprint.get("/admissions")
+@require_role(ROLE_ADMIN)
+def list_admissions_route():
+    """入池申请单列表（平台侧读面；支持 status 过滤）。"""
+    from fde_api.dispatch.admission_service import serialize_admission
+    from fde_api.dispatch.models import DelivererAdmission
+
+    status = request.args.get("status")
+    with db.session() as session:
+        stmt = select(DelivererAdmission).order_by(DelivererAdmission.created_at.desc())
+        if status:
+            stmt = stmt.where(DelivererAdmission.status == status)
+        rows = session.scalars(stmt).all()
+        return jsonify({"data": [serialize_admission(r) for r in rows], "error": None})
+
+
+@admin_dispatch_blueprint.post("/admissions/<admission_id>/review")
+@require_role(ROLE_ADMIN)
+def review_admission_route(admission_id: str):
+    """审核入池申请（approve＝一次性显式授予角色/资格/provisional 档案）。"""
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not {"decision", "confirm_password"} <= set(payload):
+        raise _error("invalid_request", "请求须含 decision 与 confirm_password。")
+    with db.session() as session, session.begin():
+        data = review_admission(
+            session,
+            actor=g.current_user,
+            admission_id=admission_id,
+            decision=payload.get("decision"),
+            confirm_password=payload.get("confirm_password"),
+            decision_note=payload.get("decision_note"),
+            review_evidence_uri=payload.get("review_evidence_uri"),
+            review_evidence_sha256=payload.get("review_evidence_sha256"),
+            home_city=payload.get("home_city"),
+        )
+    return jsonify({"data": data, "error": None})
+
+
+@admin_dispatch_blueprint.post("/admissions/<admission_id>/activate")
+@require_role(ROLE_ADMIN)
+def activate_admission_route(admission_id: str):
+    """首单交付验收转正：同事务落 seat_fee 台账 + 席位激活 + provisional→activated。"""
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not {"project_id", "confirm_password"} <= set(payload):
+        raise _error("invalid_request", "请求须含 project_id 与 confirm_password。")
+    with db.session() as session, session.begin():
+        data = activate_from_first_delivery(
+            session,
+            actor=g.current_user,
+            admission_id=admission_id,
+            project_id=payload["project_id"],
+            confirm_password=payload.get("confirm_password"),
+        )
+    return jsonify({"data": data, "error": None})

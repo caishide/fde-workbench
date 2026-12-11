@@ -183,6 +183,17 @@ def _stage_a(
     passed: list[dict[str, Any]] = []
     rejected: list[dict[str, Any]] = []
     b1_excluded = _declined_earlier_rounds(session, package)
+    # 衔接方案 §11.12（1A 拍板）：provisional 预备入池者只可人工指派，
+    # **不进自动撮合候选池**——排除 admissions 在途 provisional 行。
+    from fde_api.dispatch.models import DelivererAdmission
+
+    provisional_ids = set(
+        session.scalars(
+            select(DelivererAdmission.user_id).where(
+                DelivererAdmission.status == "provisional"
+            )
+        ).all()
+    )
     profiles = session.scalars(
         select(FdeProfile)
         .join(User, User.id == FdeProfile.user_id)
@@ -192,6 +203,7 @@ def _stage_a(
             dispatch_deliverer_filter(),
         )
     ).all()
+    profiles = [p for p in profiles if p.user_id not in provisional_ids]
     for profile in profiles:
         level = profile.level
         a1 = scoring.level_rank(level) >= scoring.level_rank(package.required_level)

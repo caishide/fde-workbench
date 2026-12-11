@@ -522,6 +522,35 @@ def confirm_attribution_route(opportunity_id: str):
         return jsonify({"data": data, "error": None})
 
 
+@admin_commercial_blueprint.post("/opportunities/<opportunity_id>/convert-to-project")
+@require_auth
+def convert_opportunity_route(opportunity_id: str):
+    """商机 → 派单项目转化（衔接方案 §11.12 决策 3A；admin + 密码）。
+
+    前置：商机 attribution_confirmed、归属人在位、售前未落库、未挂过项目。
+    单事务原子：项目 + 售前责任人 + 调研对象（subject_key=opp_<id>）+
+    创业者 viewer 成员 + 录入卡初稿 + 商机回写指针。
+    """
+    from fde_api.commercial.conversion_service import (
+        ConversionServiceError,
+        convert_opportunity_to_project,
+    )
+
+    payload = _json_payload()
+    try:
+        # 服务自管事务（内部三段：读→建项目→写回），不与调用方事务嵌套。
+        data = convert_opportunity_to_project(
+            actor=g.current_user,
+            opportunity_id=opportunity_id,
+            confirm_password=payload.get("confirm_password"),
+            planned_start_date=payload.get("planned_start_date"),
+            module_keys=payload.get("module_keys"),
+        )
+        return jsonify({"data": data, "error": None})
+    except ConversionServiceError as error:
+        return jsonify({"data": None, "error": {"code": error.code, "message": error.message}}), error.status
+
+
 @admin_commercial_blueprint.post("/opportunities/<opportunity_id>/attribution/reassign")
 @require_auth
 def reassign_attribution_route(opportunity_id: str):

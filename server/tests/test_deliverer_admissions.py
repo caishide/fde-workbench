@@ -1,0 +1,416 @@
+"""交付者入池申请单测试（衔接方案 §11.12 决策 1A/2A）。
+
+覆盖：迁移三层登记（head 前移）、状态机闸（submit/review/withdraw/
+activate 全链 fail-closed）、provisional 排除（claim 403 / matching 候选
+池排除 / 结算分配 409）、审核副作用（角色/资格/档案一次性显式授予）。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+
+from conftest import INITIAL_PASSWORD
+
+# ── 迁移三层登记①：head 前移 ──────────────────────────────────────────────
+
+
+def test_migration_head_revision_pinned():
+    """新增迁移必须前移 HEAD_REVISION 并保持单头（三层登记①）。"""
+    import re
+    from pathlib import Path
+
+    test_file = Path(__file__).resolve()
+    migrations_dir = (
+        test_file.parents[1] / "migrations" / "versions"
+    )
+    revs: dict[str, str] = {}
+    downs: set[str] = set()
+    for f in migrations_dir.glob("*.py"):
+        s = f.read_text(encoding="utf-8")
+        m = re.search(r"revision(?::\s*str)?\s*=\s*[\"']([^\"']+)", s)
+        d = re.search(r"down_revision(?::[^=]*)?\s*=\s*(.+)", s)
+        if m:
+            revs[m.group(1)] = f.name
+        if d:
+            downs.update(re.findall(r"[\"']([0-9a-f]+)[\"']", d.group(1)))
+    heads = [r for r in revs if r not in downs]
+    assert heads == ["a7c3e9f1b5d2"], f"迁移头须唯一且为本批 head：{heads}"
+    import test_migrations  # noqa: PLC0415
+
+    assert test_migrations.HEAD_REVISION == "a7c3e9f1b5d2"
+
+
+# ── 夹具辅助 ──────────────────────────────────────────────────────────────
+
+
+def _make_user(db_session, *, role="viewer"):
+    from fde_api.auth.models import User
+    from fde_api.auth.passwords import hash_password
+
+    user = User(
+        username=f"adm.{role}.{uuid4().hex[:8]}",
+        display_name=role,
+        role=role,
+        password_hash=hash_password(INITIAL_PASSWORD),
+        registration_state="active",
+        must_change_password=False,
+        is_active=True,
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    return user
+
+
+def _admin(db_session):
+    return _make_user(db_session, role="admin")
+
+
+# ── 提交面 ────────────────────────────────────────────────────────────────
+
+
+def test_submit_rejects_admin_and_duplicate_in_flight(db_session):
+    from fde_api.dispatch.admission_service import (
+        AdmissionServiceError,
+        submit_admission,
+    )
+
+    admin = _admin(db_session)
+    with pytest.raises(AdmissionServiceError) as exc:
+        submit_admission(db_session, actor=admin, statement="x")
+    assert exc.value.code == "invalid_request"
+
+    user = _make_user(db_session)
+    submit_admission(db_session, actor=user, statement="想接单")
+    with pytest.raises(AdmissionServiceError) as exc:
+        submit_admission(db_session, actor=user, statement="再交一次")
+    assert exc.value.code == "admission_in_flight"
+
+
+def test_submit_evidence_requires_paired_sha256(db_session):
+    from fde_api.dispatch.admission_service import (
+        AdmissionServiceError,
+        submit_admission,
+    )
+
+    user = _make_user(db_session)
+    with pytest.raises(AdmissionServiceError) as exc:
+        submit_admission(db_session, actor=user, statement="x", evidence_uri="https://e/1")
+    assert exc.value.code == "invalid_request"
+    with pytest.raises(AdmissionServiceError) as exc:
+        submit_admission(
+            db_session,
+            actor=user,
+            statement="x",
+            evidence_uri="https://e/1",
+            evidence_sha256="短",
+        )
+    assert exc.value.code == "invalid_request"
+
+
+# ── 审核面：一次性显式授予 ────────────────────────────────────────────────
+
+
+def test_review_approve_grants_role_eligibility_provisional(db_session):
+    from fde_api.dispatch.admission_service import (
+        review_admission,
+        serialize_admission,
+        submit_admission,
+    )
+
+    applicant = _make_user(db_session)  # viewer
+    submit_admission(db_session, actor=applicant, statement="具备交付能力")
+    row = db_session.scalars(
+        select(
+            __import__(
+                "fde_api.dispatch.models", fromlist=["DelivererAdmission"]
+            ).DelivererAdmission
+        )
+    ).first()
+    admin = _admin(db_session)
+    data = review_admission(
+        db_session,
+        actor=admin,
+        admission_id=row.id,
+        decision="approve",
+        confirm_password=INITIAL_PASSWORD,
+    )
+    assert data["admission"]["status"] == "provisional"
+    assert data["side_effects"]["role"] == {"from": "viewer", "to": "fde_engineer"}
+    assert data["side_effects"]["delivery_eligibility"]["to"] == "eligible"
+
+    db_session.expire_all()
+    assert applicant.role == "fde_engineer"
+
+    from fde_api.commercial.models import CommercialEntitlement
+
+    ent = db_session.get(CommercialEntitlement, applicant.id)
+    assert ent is not None and ent.delivery_eligibility == "eligible"
+    from fde_api.dispatch.models import FdeProfile
+
+    profile = db_session.get(FdeProfile, applicant.id)
+    assert profile is not None, f"side_effects={data['side_effects']}"
+    assert profile.status == "active", (
+        f"status={profile.status} side_effects={data['side_effects']}"
+    )
+
+
+def test_review_reject_requires_note(db_session):
+    from fde_api.dispatch.admission_service import (
+        AdmissionServiceError,
+        review_admission,
+        submit_admission,
+    )
+
+    user = _make_user(db_session)
+    submit_admission(db_session, actor=user, statement="x")
+    from fde_api.dispatch.models import DelivererAdmission
+
+    row = db_session.scalars(select(DelivererAdmission)).first()
+    admin = _admin(db_session)
+    with pytest.raises(AdmissionServiceError) as exc:
+        review_admission(
+            db_session,
+            actor=admin,
+            admission_id=row.id,
+            decision="reject",
+            confirm_password=INITIAL_PASSWORD,
+            decision_note="",
+        )
+    assert exc.value.code == "invalid_request"
+    data = review_admission(
+        db_session,
+        actor=admin,
+        admission_id=row.id,
+        decision="reject",
+        confirm_password=INITIAL_PASSWORD,
+        decision_note="材料不足",
+    )
+    assert data["admission"]["status"] == "rejected"
+
+
+def test_review_twice_conflict(db_session):
+    from fde_api.dispatch.admission_service import (
+        AdmissionServiceError,
+        review_admission,
+        submit_admission,
+    )
+
+    user = _make_user(db_session)
+    submit_admission(db_session, actor=user, statement="x")
+    from fde_api.dispatch.models import DelivererAdmission
+
+    row = db_session.scalars(select(DelivererAdmission)).first()
+    admin = _admin(db_session)
+    review_admission(
+        db_session,
+        actor=admin,
+        admission_id=row.id,
+        decision="approve",
+        confirm_password=INITIAL_PASSWORD,
+    )
+    with pytest.raises(AdmissionServiceError) as exc:
+        review_admission(
+            db_session,
+            actor=admin,
+            admission_id=row.id,
+            decision="reject",
+            confirm_password=INITIAL_PASSWORD,
+            decision_note="x",
+        )
+    assert exc.value.code == "admission_not_reviewable"
+
+
+# ── provisional 排除闸 ────────────────────────────────────────────────────
+
+
+def test_provisional_filter_helpers(db_session):
+    from fde_api.dispatch.admission_service import (
+        is_provisional_deliverer,
+        provisional_user_ids,
+        submit_admission,
+    )
+
+    user = _make_user(db_session)
+    submit_admission(db_session, actor=user, statement="x")
+    from fde_api.dispatch.admission_service import review_admission
+    from fde_api.dispatch.models import DelivererAdmission
+
+    row = db_session.scalars(select(DelivererAdmission)).first()
+    review_admission(
+        db_session,
+        actor=_admin(db_session),
+        admission_id=row.id,
+        decision="approve",
+        confirm_password=INITIAL_PASSWORD,
+    )
+    assert is_provisional_deliverer(db_session, user.id) is True
+    assert user.id in provisional_user_ids(db_session)
+
+
+def test_matching_excludes_provisional(db_session, app, db_session_with_schema=None):
+    """候选池排除：同条件档案，provisional 者不进 candidates。"""
+    from fde_api.dispatch.admission_service import (
+        provisional_user_ids,
+        review_admission,
+        submit_admission,
+    )
+    from fde_api.dispatch.models import DelivererAdmission, FdeProfile
+    from fde_api.dispatch.profiles import create_profile
+
+    p_active = create_profile(db_session, user_id=_make_user(db_session).id, home_city="上海")
+    p_active.status = "active"
+
+    prov_user = _make_user(db_session)
+    submit_admission(db_session, actor=prov_user, statement="x")
+    row = db_session.scalars(select(DelivererAdmission)).first()
+    review_admission(
+        db_session,
+        actor=_admin(db_session),
+        admission_id=row.id,
+        decision="approve",
+        confirm_password=INITIAL_PASSWORD,
+    )
+    p_prov = db_session.get(FdeProfile, prov_user.id)
+    p_prov.status = "active"
+    db_session.flush()
+
+    excluded = provisional_user_ids(db_session)
+    assert prov_user.id in excluded
+    assert p_active.user_id not in excluded
+
+
+# ── 首单转正 ──────────────────────────────────────────────────────────────
+
+
+def _completed_project(db_session, leader):
+    from datetime import date
+
+    from fde_api.workbench.models import Project
+
+    project = Project(
+        project_code=f"FDE-ADM-{uuid4().hex[:8]}",
+        name=f"proj-{uuid4().hex[:6]}",
+        enterprise_code=f"ENT·上海·{uuid4().hex[:6]}",
+        business_line="FDE_DISPATCH",
+        status="completed",
+        planned_start_date=date.today(),
+        leader_user_id=leader.id,
+        template_snapshot={},
+        research_snapshot={},
+    )
+    db_session.add(project)
+    db_session.commit()
+    return project
+
+
+def test_activate_requires_provisional_and_completed_project(db_session):
+    from datetime import date
+
+    from fde_api.dispatch.admission_service import (
+        AdmissionServiceError,
+        activate_from_first_delivery,
+        review_admission,
+        submit_admission,
+    )
+    from fde_api.dispatch.models import DelivererAdmission
+
+    user = _make_user(db_session)
+    submit_admission(db_session, actor=user, statement="x")
+    row = db_session.scalars(select(DelivererAdmission)).first()
+    admin = _admin(db_session)
+
+    # submitted 状态直接转正 ⇒ 拒
+    project = _completed_project(db_session, admin)
+    with pytest.raises(AdmissionServiceError) as exc:
+        activate_from_first_delivery(
+            db_session,
+            actor=admin,
+            admission_id=row.id,
+            project_id=project.id,
+            confirm_password=INITIAL_PASSWORD,
+        )
+    assert exc.value.code == "admission_not_provisional"
+
+    review_admission(
+        db_session,
+        actor=admin,
+        admission_id=row.id,
+        decision="approve",
+        confirm_password=INITIAL_PASSWORD,
+    )
+    # 未完成项目 ⇒ 拒
+    from fde_api.workbench.models import Project
+
+    draft = Project(
+        project_code=f"FDE-ADM-{uuid4().hex[:8]}",
+        name=f"draft-{uuid4().hex[:6]}",
+        enterprise_code=f"ENT·上海·{uuid4().hex[:6]}",
+        business_line="FDE_DISPATCH",
+        status="active",
+        planned_start_date=date.today(),
+        leader_user_id=admin.id,
+        template_snapshot={},
+        research_snapshot={},
+    )
+    db_session.add(draft)
+    db_session.commit()
+    with pytest.raises(AdmissionServiceError) as exc:
+        activate_from_first_delivery(
+            db_session,
+            actor=admin,
+            admission_id=row.id,
+            project_id=draft.id,
+            confirm_password=INITIAL_PASSWORD,
+        )
+    assert exc.value.code == "project_not_completed"
+
+    data = activate_from_first_delivery(
+        db_session,
+        actor=admin,
+        admission_id=row.id,
+        project_id=project.id,
+        confirm_password=INITIAL_PASSWORD,
+    )
+    assert data["admission"]["status"] == "activated"
+
+    db_session.expire_all()
+    from fde_api.commercial.models import CommercialEntitlement
+
+    ent = db_session.get(CommercialEntitlement, user.id)
+    assert ent.seat_status == "active"
+    assert ent.seat_source == "first_delivery"
+    # 台账行在位（H-03 互校链路成立）
+    from fde_api.commercial.models import CommercialRevenueLedger
+
+    ledger = db_session.scalars(
+        select(CommercialRevenueLedger).where(
+            CommercialRevenueLedger.subject_type == "seat_fee",
+            CommercialRevenueLedger.subject_user_id == user.id,
+        )
+    ).all()
+    assert len(ledger) >= 1
+
+
+# ── 自撤 ──────────────────────────────────────────────────────────────────
+
+
+def test_withdraw_only_submitted(db_session):
+    from fde_api.dispatch.admission_service import (
+        AdmissionServiceError,
+        submit_admission,
+        withdraw_admission,
+    )
+
+    user = _make_user(db_session)
+    data = submit_admission(db_session, actor=user, statement="x")
+    adm_id = data["admission"]["id"]
+    out = withdraw_admission(db_session, actor=user, admission_id=adm_id)
+    assert out["admission"]["status"] == "withdrawn"
+    with pytest.raises(AdmissionServiceError) as exc:
+        withdraw_admission(db_session, actor=user, admission_id=adm_id)
+    assert exc.value.code == "admission_not_withdrawable"

@@ -93,6 +93,10 @@ ENTRIES = [
     ("dispatch.packages_level_override", "POST", "/api/v1/dispatch/packages/{package_id}/required-level", "发布前人工覆盖等级门槛（必填 reason 留痕；§4.5）", "level,reason"),
     ("dispatch.profiles_list", "GET", "/api/v1/dispatch/profiles", "供给池能力档案与产能看板（含在途/上限；平台侧）", ""),
     ("dispatch.profiles_me", "GET", "/api/v1/dispatch/profiles/me", "我的能力档案与产能（自助只读；无档案 404）", ""),
+    # 衔接方案 §11.12（1A/2A）：交付者入池申请单（申请人面 3 条 + 平台面 3 条）
+    ("dispatch.admissions_create", "POST", "/api/v1/dispatch/admissions", "提交入池申请（申请人本人；注册仍初始 viewer；能力自证只存指针+sha256）", "statement；可选 evidence_uri,evidence_sha256"),
+    ("dispatch.admissions_me", "GET", "/api/v1/dispatch/admissions/me", "我的入池申请单列表（含终态；证据只出指针与指纹）", ""),
+    ("dispatch.admissions_withdraw", "POST", "/api/v1/dispatch/admissions/{admission_id}/withdraw", "自撤入池申请（仅 submitted）", ""),
     ("dispatch.rules_list", "GET", "/api/v1/dispatch/rules", "规则版本快照与只读常数（P2-1 权重配置页；平台侧）", ""),
     ("dispatch.disputes_list", "GET", "/api/v1/dispatch/disputes", "争议单列表（L0–L3 全量；L0 对账单只透出 source_uri 指针；平台侧）", ""),
     ("dispatch.disputes_open", "POST", "/api/v1/dispatch/disputes", "人工打开争议（仅 L1/L2——L0 由对账自动产；L1 金额 ≤¥50,000 超限 422；平台侧）", "package_id,layer,reason；可选 amount,settlement_key,l0_report_source_uri"),

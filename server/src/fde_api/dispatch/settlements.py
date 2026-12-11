@@ -328,6 +328,22 @@ def allocate_five_seats(
                 422,
             )
 
+    # 衔接方案 §11.12（1A 拍板）：provisional 预备入池者不可进入**正式结算
+    # 分配**（delivery/county/province 个人席位）——首单费在里程碑收款侧由
+    # admission 转正链记账，正式分账须待席位转正。lead 席不在此限（收款人
+    # 是创业者，与交付者入池状态无关）。
+    from fde_api.dispatch.admission_service import is_provisional_deliverer
+
+    for seat in ("delivery", "county", "province"):
+        payee = seat_payees.get(seat)
+        if payee and is_provisional_deliverer(session, payee):
+            raise DispatchServiceError(
+                "payee_provisional",
+                f"{seat} 席位收款人处于预备入池期（provisional），不可进入正式"
+                "结算分配；待首单交付验收转正后重跑分配。",
+                409,
+            )
+
     if set(vacant_reasons or {}) - set(derived_vacant_seats):
         # ADR-011 §3.5-3（F 线 T4 落闸）：**「谁没干活」的人工判定**＝关键流转，
         # admin＋密码双闸（规格校验先行，422 形状错优先于授权错）。

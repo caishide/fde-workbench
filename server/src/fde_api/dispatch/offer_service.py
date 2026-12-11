@@ -151,6 +151,18 @@ def claim_package(
     # P0-1：企业 project_lead 不再凭角色名视为平台侧）。"""
     if actor.role != "fde_engineer" and not is_dispatch_platform_operator(actor):
         raise DispatchServiceError("forbidden", "当前角色不能抢单。", 403)
+    # 衔接方案 §11.12（1A 拍板）：provisional 预备入池者只可人工指派，
+    # **不可抢单**（claim 是自动撮合入口；预备期交付者须平台 assign）。
+    if actor.role == "fde_engineer":
+        from fde_api.dispatch.admission_service import is_provisional_deliverer
+
+        if is_provisional_deliverer(session, actor.id):
+            raise DispatchServiceError(
+                "deliverer_provisional",
+                "预备入池期只可接受平台人工指派，暂不可抢单；首单交付验收并"
+                "转正后开放。",
+                403,
+            )
     package = session.get(DeliveryPackage, package_id)
     if package is None:
         raise DispatchServiceError("package_not_found", "交付包不存在。", 404)

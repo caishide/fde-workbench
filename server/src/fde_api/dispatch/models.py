@@ -668,3 +668,106 @@ class Dispute(Base, TimestampMixin):
     # §6.6：L1 人工答复 SLA 48h（§6.2 唯一权威表 appeal_sla_hours）
     sla_due_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# 交付者入池申请单（衔接方案 §11.12 决策 1A/2A，2026-12-11 拍板）
+# ════════════════════════════════════════════════════════════════════════════
+# 背景（A 席复核 2026-12-11）：`fde_engineer` 授予与席位激活是同一类结构病
+# ——关键闸位只靠 admin 手工动作（users/service.py update_user /
+# commercial activate_seat），无状态机、无审核留痕。本实体把「申请 → 审核 →
+# provisional 预备入池 → 首单验收 → 正式席位」建模成一条可追溯流程：
+#
+# - 注册仍初始 viewer（registration INITIAL_ROLES 零变化）；
+# - 审核通过 = admin 一次性显式授予 fde_engineer + delivery_eligibility=
+#   eligible + 建 provisional 档案（status='active' 但排自动撮合）；
+# - provisional 期间**只可人工指派**（matching 候选池排除），不可 claim、
+#   不可正式结算分配（settlements 层校验）；
+# - 首单交付验收后：同事务落 seat_fee 台账行 + 席位激活 + 档案转正；
+# - 拒绝/撤回留痕，证据只存 source_uri + sha256（不存本体）。
+#
+# 与 ADR-002 的关系：commercial_role 不推导 users.role——角色授予发生在
+# **审核动作**里（人工拍板一次性显式完成），不是数据推导。
+
+DELIVERER_ADMISSION_STATUSES = (
+    "submitted",     # 已提交，待审核
+    "rejected",      # 审核拒绝（终态；可重新申请，新行）
+    "withdrawn",     # 申请人自撤（终态）
+    "provisional",   # 预备入池：可人工指派，不可自动撮合/正式结算
+    "activated",     # 首单验收 → 席位激活 → 正式交付者（终态·好结局）
+)
+
+
+class DelivererAdmission(Base, TimestampMixin):
+    """交付者入池申请单：申请 → 审核 → provisional → 首单验收 → 正式。
+
+    一人同一时刻至多一张在途单（submitted/provisional 部分唯一索引兜底，
+    服务层读-判-写窗口由 partial unique 兜底——与诊断认领同款纪律）。
+    审核证据与验收证据都只存指针 + sha256（红线：证据不入库）。
+    """
+
+    __tablename__ = "deliverer_admissions"
+    __table_args__ = (
+        CheckConstraint(
+            f"status IN {DELIVERER_ADMISSION_STATUSES!r}",
+            name="ck_deliverer_admissions_status",
+        ),
+        # 申请材料：能力自证（过往交付案例等）只存指针 + 指纹
+        CheckConstraint(
+            "evidence_uri IS NULL OR evidence_sha256 IS NOT NULL",
+            name="ck_deliverer_admissions_evidence_pair",
+        ),
+        # provisional/activated 必有审核时刻；reviewed_by 允许 SET NULL
+        # （reviewer 账号注销/清理序不阻断历史行——裁决人留痕以 operation_
+        # events 事件为权威，此处只钉「审过」的时刻事实）
+        CheckConstraint(
+            "status NOT IN ('provisional', 'activated') OR reviewed_at IS NOT NULL",
+            name="ck_deliverer_admissions_review_shape",
+        ),
+        # provisional 必有审核意见；rejected 必有拒绝理由
+        CheckConstraint(
+            "status <> 'rejected' OR (decision_note IS NOT NULL AND decision_note <> '')",
+            name="ck_deliverer_admissions_reject_note",
+        ),
+        # 首单验收落点：activated 必有验收项目与验收时刻
+        CheckConstraint(
+            "status <> 'activated' OR "
+            "(first_delivery_project_id IS NOT NULL AND activated_at IS NOT NULL)",
+            name="ck_deliverer_admissions_activation_shape",
+        ),
+        # 同一人同一时刻至多一张在途单（submitted/provisional）
+        Index(
+            "uq_deliverer_admissions_in_flight",
+            "user_id",
+            unique=True,
+            postgresql_where=text("status IN ('submitted', 'provisional')"),
+        ),
+        Index("ix_deliverer_admissions_status", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="submitted", server_default="submitted"
+    )
+    # 申请人自述（≤500 字，与商机 note 同量级）
+    statement: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    # 能力自证材料：只存指针 + sha256（红线；原文在申请人手里）
+    evidence_uri: Mapped[str | None] = mapped_column(String(500))
+    evidence_sha256: Mapped[str | None] = mapped_column(String(64))
+    # 审核面（admin 拍板留痕）
+    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    reviewed_by_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    # 审核依据（书面材料指针 + 指纹；与申请材料分列——审核人可另行归档）
+    review_evidence_uri: Mapped[str | None] = mapped_column(String(500))
+    review_evidence_sha256: Mapped[str | None] = mapped_column(String(64))
+    # 首单验收落点（activated 必填）
+    first_delivery_project_id: Mapped[str | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="SET NULL")
+    )
+    activated_at: Mapped[datetime | None] = mapped_column(UTCDateTime())

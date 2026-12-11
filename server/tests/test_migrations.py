@@ -137,7 +137,8 @@ GATES_JSON_SHA256 = "f52afe884af8026eef28af66abdae0d2c8f7b07a25d100bf0a647276b51
 # F2（2026-12-02，Vault fde-146）：users.is_platform_user 平台身份显式标记（e3f1a2b4c6d8；挂 f6e9c3a1d7b4）
 # H-02＋★DB-约束洞（三仓审计 R1）：台账幂等/冲正列＋claims/subjects 部分唯一（a7c9e1f3b5d7；挂 e3f1a2b4c6d8）
 # 漏斗-3 P1：线索受理层 lead_intakes（三路同收＋USCC 部分唯一；d5e8a2c4f7b1；挂 a7c9e1f3b5d7）
-HEAD_REVISION = "d5e8a2c4f7b1"
+# 衔接方案 §11.12（1A/2A）：交付者入池申请单 deliverer_admissions（a7c3e9f1b5d2；挂 d5e8a2c4f7b1）
+HEAD_REVISION = "a7c3e9f1b5d2"
 
 PLAINTEXT_ENTERPRISE_COLUMNS = (
     "enterprise_name",
@@ -1266,7 +1267,8 @@ def test_known_alembic_revisions_covers_current_head(test_settings):
     # + F2（平台身份显式标记 e3f1a2b4c6d8，挂 B3-1 之后保单头）之后 = 105
     # + H-02（台账幂等/冲正＋claims/subjects 部分唯一 a7c9e1f3b5d7）之后 = 106
     # + 漏斗-3 P1（线索受理层 lead_intakes d5e8a2c4f7b1）之后 = 107
-    assert len(known) == 107
+    # + 衔接方案 §11.12（交付者入池申请单 deliverer_admissions a7c3e9f1b5d2）之后 = 108
+    assert len(known) == 108
     # 链内任意已落戳都在集内（下探历史抽样：共享老 revision + M6-WP0 缝合
     # 新入的 fork 支链头——钉「支链确实入了集」而非只靠聚合值）
     for historical in ("b5d9e3f7a1c6", "c9e3a7d1b5f8", "ebb003a5c3a8", "a9f3e5c7b1d2"):

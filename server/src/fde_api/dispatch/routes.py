@@ -1078,3 +1078,63 @@ def match_ai_decision_route(package_id: str):
         return _dispatch_error(error)
     finally:
         session.close()
+
+# ════════════════════════════════════════════════════════════════════════════
+# 交付者入池申请单（衔接方案 §11.12 决策 1A/2A；申请人侧两个写面 + 本人读面）
+# ════════════════════════════════════════════════════════════════════════════
+
+
+@blueprint.post("/admissions")
+@require_auth
+def submit_admission_route():
+    """提交入池申请（申请人本人；注册仍初始 viewer，本面零角色触碰）。"""
+    from fde_api.dispatch.admission_service import AdmissionServiceError, submit_admission
+
+    payload = _json_body()
+    if not isinstance(payload, dict):
+        return error_response("invalid_request", "请求体须为 JSON 对象。", 400)
+    with db.session() as session, session.begin():
+        try:
+            data = submit_admission(
+                session,
+                actor=g.current_user,
+                statement=payload.get("statement"),
+                evidence_uri=payload.get("evidence_uri"),
+                evidence_sha256=payload.get("evidence_sha256"),
+            )
+        except AdmissionServiceError as error:
+            return error_response(error.code, error.message, error.status)
+    return jsonify({"data": data, "error": None}), 201
+
+
+@blueprint.get("/admissions/me")
+@require_auth
+def my_admission_route():
+    """本人的入池申请单列表（含终态；证据只出指针与指纹）。"""
+    from fde_api.dispatch.admission_service import serialize_admission
+    from fde_api.dispatch.models import DelivererAdmission
+
+    with db.session() as session:
+        rows = session.scalars(
+            select(DelivererAdmission)
+            .where(DelivererAdmission.user_id == g.current_user.id)
+            .order_by(DelivererAdmission.created_at.desc())
+        ).all()
+        return jsonify({"data": [serialize_admission(r) for r in rows], "error": None})
+
+
+@blueprint.post("/admissions/<admission_id>/withdraw")
+@require_auth
+def withdraw_admission_route(admission_id: str):
+    """申请人自撤（仅 submitted）。"""
+    from fde_api.dispatch.admission_service import (
+        AdmissionServiceError,
+        withdraw_admission,
+    )
+
+    with db.session() as session, session.begin():
+        try:
+            data = withdraw_admission(session, actor=g.current_user, admission_id=admission_id)
+        except AdmissionServiceError as error:
+            return error_response(error.code, error.message, error.status)
+    return jsonify({"data": data, "error": None})
