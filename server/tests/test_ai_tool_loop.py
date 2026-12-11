@@ -1201,6 +1201,157 @@ def test_manual_tool_call_parser_tolerant_chain():
     assert calls4 == [] and residue4 == "直接回答。"
 
 
+def test_manual_tool_call_grammar_repair_closes_array_item_elements():
+    """对象数组元素漏自身 closer（`},{` 与收尾 `]}`，可多处）→ 补 `}` 后可解析。
+
+    qwen3 实测形态（2026-12-10 全量 60 runs 的 5 份解析双败残文中 4 份）：
+    括号数在出错点并不错配，既有括号栈修复认不出；语法感知修复只在
+    「对象处于成员分隔位 ∧ 父容器是数组」时补一个 `}`。
+    """
+    from fde_api.control import manual_tool_call as mtc
+
+    def item(key, value):
+        # 破损元素：payload 闭合后漏元素自身的 closer（实测形态）
+        return f'{{"op": "update", "entity_key": "{key}", "payload": {value}'
+
+    # 中段形态：payload 闭合后直接接 ,{（下一元素）
+    mid = ('{"name": "ontology_dry_validate", "arguments": {"proposed_json": ['
+           + item("a", '{"n": 1}') + ', ' + item("b", '{"list": []}') + ']}}')
+    # 收尾形态：payload 闭合后直接接 ]（数组收尾）
+    tail = ('{"name": "ontology_dry_validate", "arguments": {"proposed_json": ['
+            + item("a", '{"n": 1}') + ']}}')
+    # 多处叠加：中段两处 + 收尾一处
+    multi = ('{"name": "ontology_dry_validate", "arguments": {"proposed_json": ['
+             + item("a", '{"n": 1, "q": [{"question": "缺单位?"}]}') + ', '
+             + item("b", '{"n": 2}') + ', ' + item("c", '{"n": 3}') + ']}}')
+    expected = {
+        "mid": [{"op": "update", "entity_key": "a", "payload": {"n": 1}},
+                {"op": "update", "entity_key": "b", "payload": {"list": []}}],
+        "tail": [{"op": "update", "entity_key": "a", "payload": {"n": 1}}],
+        "multi": [{"op": "update", "entity_key": "a", "payload": {"n": 1, "q": [{"question": "缺单位?"}]}},
+                  {"op": "update", "entity_key": "b", "payload": {"n": 2}},
+                  {"op": "update", "entity_key": "c", "payload": {"n": 3}}],
+    }
+    expected_stage = {"mid": "grammar", "tail": "brackets", "multi": "grammar"}
+    for label, broken in (("mid", mid), ("tail", tail), ("multi", multi)):
+        with pytest.raises(ValueError):
+            json.loads(broken)  # 前提：确实破损（直解析必败，才轮到修复链）
+        repairs: list[str] = []
+        calls, residue = mtc.parse_tool_call_blocks(f"<tool_call>{broken}</tool_call>", repairs)
+        assert len(calls) == 1 and residue == "", label
+        assert calls[0]["function"]["name"] == "ontology_dry_validate", label
+        assert json.loads(calls[0]["function"]["arguments"]) == {"proposed_json": expected[label]}, label
+        # 破损可见、计入测量；纯收尾形态既有括号栈修复已覆盖（优先级在前），
+        # 中段 `},{` 形态才是本次新增覆盖
+        assert repairs == [expected_stage[label]], label
+
+
+def test_manual_tool_call_grammar_repair_inserts_closers_only():
+    """修复只补 `}`：不改写、不删除、不新增任何内容（内容零改动）。"""
+    import difflib
+
+    from fde_api.control import manual_tool_call as mtc
+
+    broken = ('{"name": "ontology_dry_validate", "arguments": {"proposed_json": ['
+              '{"op": "update", "payload": {"quote": "含 , { ] \\" 与换行\\n的原样文本"}}, '
+              '{"op": "create", "payload": {"n": 0.06, "ok": true, "none": null}]}}')
+    with pytest.raises(ValueError):
+        json.loads(broken)
+    repaired = mtc._repair_json_grammar(broken)
+    assert repaired is not None
+    edits = [op for op in difflib.SequenceMatcher(None, broken, repaired, autojunk=False).get_opcodes()
+             if op[0] != "equal"]
+    assert edits, "应有修复插入"
+    for tag, _i1, _i2, _j1, _j2 in edits:
+        assert tag == "insert" and repaired[_j1:_j2] == "}", (tag, repaired[_j1:_j2])
+
+
+@pytest.mark.parametrize(("broken", "chain_stage"), [
+    # 提前闭合后追加成员（多一个 closer——成员归 payload 还是归元素有歧义）
+    ('{"name": "t", "arguments": {"proposed_json": [{"op": "a", "payload": {"n": 1}}, "evidence_quote": "材料一"}, {"op": "b"}]}}', None),
+    # 数组提前关闭后又接元素
+    ('{"name": "t", "arguments": {"proposed_json": [{"op": "a"}], {"op": "b"}}}', None),
+    # 下一元素漏开括号（成员直接落在数组里）
+    ('{"name": "t", "arguments": {"proposed_json": [{"op": "a", "payload": {"n": 1}},"entity_key": "k","op": "create"}]}}', None),
+    # 收尾括号类型写错（]}]}]} 习惯性收尾）
+    ('{"name": "t", "arguments": {"proposed_json": [{"op": "a", "payload": {"q": [{"question": "缺单位?"}]}]}]}}', None),
+    # 键后缺值（截断）
+    ('{"name": "t", "arguments": {"proposed_json": [{"op": "a", "payload": {', None),
+    # 空容器未闭（补闭合即造空值）
+    ('{"name": "t", "arguments": {"proposed_json": [{"op": "a", "payload": {"n": [', None),
+    # 元素开括号后被 `]` 截断（补闭合即凭空造一个空元素）
+    ('{"name": "t", "arguments": {"proposed_json": [{"op": "a"}, {]}}', None),
+    ('{"name":"t","arguments":{"items":[{"a":1,{"b":[2}]}}', None),
+    # 尾逗号：语法感知修复不认，由既有尾逗号清理一跳处理（优先级在前）
+    ('{"name": "t", "arguments": {"proposed_json": [{"op": "a"},]}}', "trailing_comma"),
+    # closer 无 opener
+    ('{"name": "t", "arguments": {"proposed_json": [{"op": "a"}]}}}', None),
+    # 父容器不是数组：对象成员位后接 { 无唯一修法
+    ('{"name": "t", "arguments": {"a": {"n": 1}, {"b": 2}}}', None),
+])
+def test_manual_tool_call_grammar_repair_refuses_ambiguous_damage(broken, chain_stage):
+    """歧义破损语法感知修复一律不修（返回 None）——不伪造成功，交回重试/降级。"""
+    from fde_api.control import manual_tool_call as mtc
+
+    with pytest.raises(ValueError):
+        json.loads(broken)
+    assert mtc._repair_json_grammar(broken) is None
+    repairs: list[str] = []
+    calls, _ = mtc.parse_tool_call_blocks(f"<tool_call>{broken}</tool_call>", repairs)
+    assert repairs == ([chain_stage] if chain_stage else [])
+    assert len(calls) == (1 if chain_stage else 0)
+
+
+def test_manual_tool_call_refuses_truncated_empty_array():
+    from fde_api.control import manual_tool_call as mtc
+
+    text = '<tool_call>{"name":"t","arguments":{"items":[}}</tool_call>'
+    repairs: list[str] = []
+    assert mtc.parse_tool_call_blocks(text, repairs) == ([], text)
+    assert repairs == []
+
+
+def test_manual_tool_call_skips_grammar_after_earlier_success(monkeypatch):
+    from fde_api.control import manual_tool_call as mtc
+
+    monkeypatch.setattr(mtc, "_repair_json_grammar", lambda raw: pytest.fail("unexpected grammar"))
+    for raw in ('{"name":"t"}', '{"name":"t",}'):
+        assert mtc.json_loads_tolerant(raw) == {"name": "t"}
+
+
+@pytest.mark.parametrize("valid", [
+    '{"name": "t", "arguments": {"proposed_json": [{"op": "a", "payload": {"n": 1}}]}}',
+    '{"name": "t", "arguments": {"proposed_json": [{"op": "a", "payload": {"list": [], "obj": {}}}]}}',
+    '{"name": "t", "arguments": {"proposed_json": []}}',
+    '{\n  "name": "t",\n  "arguments": {"proposed_json": [\n    {"op": "a", "payload": {"q": "含 , { ] } 文本\\n第二行"}}\n  ]\n}\n}',
+    '{"name": "t", "arguments": {"nested": [[{"a": [1, 2.5, true, null]}]], "s": "\\u4e2d\\"文"}}',
+])
+def test_manual_tool_call_grammar_repair_leaves_valid_json_untouched(valid):
+    """合法 JSON 原样不动；修复留痕为空（直解析成功不记修复）。"""
+    from fde_api.control import manual_tool_call as mtc
+
+    repairs: list[str] = []
+    assert mtc._repair_json_grammar(valid) == valid
+    assert mtc.json_loads_tolerant(valid, repairs) == json.loads(valid)
+    assert repairs == []
+
+
+def test_manual_tool_call_repair_log_reports_first_successful_stage():
+    """修复留痕取首个成功跳：既有括号栈修复优先级不变，语法感知修复居末。"""
+    from fde_api.control import manual_tool_call as mtc
+
+    repairs: list[str] = []
+    mtc.json_loads_tolerant('{"name": "t", "arguments": {"proposed_json": [{"op": "create"}}', repairs)
+    assert repairs == ["brackets"]
+    repairs = []
+    mtc.parse_tool_call_blocks('<tool_call>{"name": "t", "arguments": {"a": 1,}}</tool_call>', repairs)
+    assert repairs == ["trailing_comma"]
+    # 无 name 的 dict（不构成调用）不留修复痕
+    repairs = []
+    calls, _ = mtc.parse_tool_call_blocks('<tool_call>{"arguments": {"a": 1,}}</tool_call>', repairs)
+    assert calls == [] and repairs == []
+
+
 def test_manual_mode_request_shape_and_response_parse(app, db_session, ai_user, monkeypatch):
     """开关开：请求剥 tools+格式指令入 system；<tool_call> 文本响应被解析执行。"""
     from fde_api.control import manual_tool_call as mtc
