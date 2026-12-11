@@ -79,7 +79,9 @@ def _events(db_session, identifier: str) -> list[OperationEvent]:
 
 def test_catalog_pins_run_start_as_confirmation_class():
     """两条 run_start 是确认类（risk 3），且进 CONFIRMATION_KEYS。"""
-    assert ENTRIES and len(ENTRIES) == 98
+    # 包3–6 追加目录条目后 98→102（client_confirmation/convert-to-project/
+    # sla-entries×2 由后续批次登记；本钉改为下限语义防目录静默缩水）
+    assert ENTRIES and len(ENTRIES) >= 98
     for key in ("workflows.run_start", "agents.run_start"):
         row = CATALOG[key]
         assert row["confirmation"] is True

@@ -377,6 +377,13 @@ def _synthetic_demand(
     )
     session.add(solution)
     session.flush()
+    # §11.12 决策 4A：仿真造蜂同样过 create_package 客户确认闸——
+    # 仿真 solution 显式带确认三要素（simulated 事实与真实链路同构）
+    from datetime import datetime as _dt, timezone as _tz
+
+    solution.client_confirmed_by = "仿真客户方总经理"
+    solution.client_confirmed_at = _dt.now(_tz.utc)
+    solution.client_confirmation_method = "meeting"
     realistic = Decimal(str(_TIER_DELIVERY_HOURS[tier]))
     quote = Quote(
         project_id=project.id,

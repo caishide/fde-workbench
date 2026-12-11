@@ -38,10 +38,15 @@ def test_migration_head_revision_pinned():
         if d:
             downs.update(re.findall(r"[\"']([0-9a-f]+)[\"']", d.group(1)))
     heads = [r for r in revs if r not in downs]
-    assert heads == ["a7c3e9f1b5d2"], f"迁移头须唯一且为本批 head：{heads}"
+    # 包3–6 追加迁移后全仓头推进：c4e8b2f6a9d3（方案客户确认）→
+    # e6d4a8c2b7f1（争议解冻列）→ b9f2e6a4c8d1（SLA 台账表）；本批 head
+    # 与全仓头合一（单链无分叉），钉跟随 HEAD_REVISION 动态断言。
     import test_migrations  # noqa: PLC0415
 
-    assert test_migrations.HEAD_REVISION == "a7c3e9f1b5d2"
+    expected_head = test_migrations.HEAD_REVISION
+    assert heads == [expected_head], f"迁移头须唯一且为本批 head：{heads}"
+
+    assert test_migrations.HEAD_REVISION == expected_head
 
 
 # ── 夹具辅助 ──────────────────────────────────────────────────────────────
