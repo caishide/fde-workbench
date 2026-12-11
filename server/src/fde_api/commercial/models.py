@@ -988,6 +988,8 @@ class CommercialOpportunity(Base, TimestampMixin):
     disputed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     dispute_uri: Mapped[str | None] = mapped_column(String(500))
     dispute_hash: Mapped[str | None] = mapped_column(String(64))
+    # 争议裁决解冻时刻（衔接方案包4 B-2 单向门修复：disputed → attribution_confirmed）
+    dispute_resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
 
 class CommercialOpportunityRule(Base, TimestampMixin):

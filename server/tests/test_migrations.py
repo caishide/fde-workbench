@@ -139,7 +139,8 @@ GATES_JSON_SHA256 = "f52afe884af8026eef28af66abdae0d2c8f7b07a25d100bf0a647276b51
 # 漏斗-3 P1：线索受理层 lead_intakes（三路同收＋USCC 部分唯一；d5e8a2c4f7b1；挂 a7c9e1f3b5d7）
 # 衔接方案 §11.12（1A/2A）：交付者入池申请单 deliverer_admissions（a7c3e9f1b5d2；挂 d5e8a2c4f7b1）
 # 衔接方案 §11.12 决策 4A：方案客户确认六列 project_solutions（c4e8b2f6a9d3；挂 a7c3e9f1b5d2）
-HEAD_REVISION = "c4e8b2f6a9d3"
+# 衔接方案包4（B-2 单向门修复）：争议裁决解冻列 dispute_resolved_at（e6d4a8c2b7f1；挂 c4e8b2f6a9d3）
+HEAD_REVISION = "e6d4a8c2b7f1"
 
 PLAINTEXT_ENTERPRISE_COLUMNS = (
     "enterprise_name",
@@ -1270,7 +1271,8 @@ def test_known_alembic_revisions_covers_current_head(test_settings):
     # + 漏斗-3 P1（线索受理层 lead_intakes d5e8a2c4f7b1）之后 = 107
     # + 衔接方案 §11.12（交付者入池申请单 deliverer_admissions a7c3e9f1b5d2）之后 = 108
     # + 衔接方案 §11.12 决策 4A（方案客户确认六列 c4e8b2f6a9d3）之后 = 109
-    assert len(known) == 109
+    # + 衔接方案包4（争议裁决解冻列 e6d4a8c2b7f1）之后 = 110
+    assert len(known) == 110
     # 链内任意已落戳都在集内（下探历史抽样：共享老 revision + M6-WP0 缝合
     # 新入的 fork 支链头——钉「支链确实入了集」而非只靠聚合值）
     for historical in ("b5d9e3f7a1c6", "c9e3a7d1b5f8", "ebb003a5c3a8", "a9f3e5c7b1d2"):

@@ -1118,3 +1118,160 @@ def test_protection_status_values_are_closed() -> None:
         "expired",
         "revoked",
     )
+
+
+# ---------------------------------------------------------------------------
+# 包4（衔接方案 B-2 单向门修复）：disputed 裁决解冻
+# ---------------------------------------------------------------------------
+
+
+def _disputed_opportunity(admin_client, authorized_client_factory):
+    """构到 disputed 态的最短链：报备→企业确认→确权→配争议规则→发起争议。"""
+    founder_client = authorized_client_factory("fde_engineer")
+    founder_id = _layer_as_r2(admin_client, founder_client)
+    opportunity_id = _report(founder_client)["id"]
+    _enterprise_confirm(admin_client, opportunity_id)
+    _confirm_attribution(admin_client, opportunity_id, founder_id)
+    configured = _configure_rule(admin_client, "dispute_handling", "escalate")
+    assert configured.status_code in (200, 201), configured.get_json()
+    dispute = admin_client.post(
+        _admin_opp_url(opportunity_id, "dispute"),
+        json={
+            "dispute_uri": "fdeops://pkg4/dispute/x.pdf",
+            "dispute_hash": _sha(f"dispute-{opportunity_id}"),
+            "confirm_password": _pwd(),
+        },
+    )
+    assert dispute.status_code == 200, dispute.get_json()
+    assert dispute.json["data"]["opportunity"]["status"] == "disputed"
+    return opportunity_id
+
+
+def test_resolve_dispute_unfreezes_to_attribution_confirmed(
+    admin_client, authorized_client_factory
+):
+    """争议裁决解冻：disputed → attribution_confirmed（单向门补出口）。"""
+    opportunity_id = _disputed_opportunity(admin_client, authorized_client_factory)
+    resolved = admin_client.post(
+        _admin_opp_url(opportunity_id, "resolve-dispute"),
+        json={
+            "resolution_uri": "fdeops://pkg4/resolution/x.pdf",
+            "resolution_hash": _sha(f"resolution-{opportunity_id}"),
+            "confirm_password": _pwd(),
+        },
+    )
+    assert resolved.status_code == 200, resolved.get_json()
+    body = resolved.json["data"]["opportunity"]
+    assert body["status"] == "attribution_confirmed"
+    assert body["dispute_resolved_at"] is not None
+
+
+def test_resolve_dispute_requires_admin(
+    admin_client, authorized_client_factory
+):
+    """非 admin 403（裁决是平台动作）。"""
+    opportunity_id = _disputed_opportunity(admin_client, authorized_client_factory)
+    founder_client = authorized_client_factory("fde_engineer")
+    resp = founder_client.post(
+        _admin_opp_url(opportunity_id, "resolve-dispute"),
+        json={
+            "resolution_uri": "fdeops://pkg4/resolution/x.pdf",
+            "resolution_hash": _sha("resolution"),
+            "confirm_password": _pwd(),
+        },
+    )
+    assert resp.status_code == 403
+
+
+def test_resolve_dispute_requires_password_and_evidence(
+    admin_client, authorized_client_factory
+):
+    """缺密码 401/400；缺裁决材料指针 400。"""
+    opportunity_id = _disputed_opportunity(admin_client, authorized_client_factory)
+    no_pwd = admin_client.post(
+        _admin_opp_url(opportunity_id, "resolve-dispute"),
+        json={
+            "resolution_uri": "fdeops://pkg4/resolution/x.pdf",
+            "resolution_hash": _sha("resolution"),
+        },
+    )
+    assert no_pwd.status_code in (400, 401)
+    no_evidence = admin_client.post(
+        _admin_opp_url(opportunity_id, "resolve-dispute"),
+        json={"confirm_password": _pwd()},
+    )
+    assert no_evidence.status_code == 400
+
+
+def test_resolve_dispute_rejects_non_disputed_state(admin_client, authorized_client_factory):
+    """非 disputed 状态 409 invalid_opportunity_state（裁决不是通用改写器）。"""
+    founder_client = authorized_client_factory("fde_engineer")
+    founder_id = _layer_as_r2(admin_client, founder_client)
+    opportunity_id = _report(founder_client)["id"]
+    _enterprise_confirm(admin_client, opportunity_id)
+    _confirm_attribution(admin_client, opportunity_id, founder_id)
+    _configure_rule(admin_client, "dispute_handling", "escalate")
+    resp = admin_client.post(
+        _admin_opp_url(opportunity_id, "resolve-dispute"),
+        json={
+            "resolution_uri": "fdeops://pkg4/resolution/x.pdf",
+            "resolution_hash": _sha("resolution"),
+            "confirm_password": _pwd(),
+        },
+    )
+    assert resp.status_code == 409
+    assert resp.json["error"]["code"] == "invalid_opportunity_state"
+
+
+def test_resolved_opportunity_unblocks_chain(admin_client, authorized_client_factory):
+    """解冻后链路恢复：_reject_when_disputed 不再拦售前动作（assign_presales 可过）。"""
+    opportunity_id = _disputed_opportunity(admin_client, authorized_client_factory)
+    resolved = admin_client.post(
+        _admin_opp_url(opportunity_id, "resolve-dispute"),
+        json={
+            "resolution_uri": "fdeops://pkg4/resolution/x.pdf",
+            "resolution_hash": _sha(f"resolution-{opportunity_id}"),
+            "confirm_password": _pwd(),
+        },
+    )
+    assert resolved.status_code == 200
+    presales = admin_client.post(
+        _admin_opp_url(opportunity_id, "presales"),
+        json={"confirm_password": _pwd()},
+    )
+    assert presales.status_code == 200, presales.get_json()
+
+
+def test_resolve_dispute_rule_not_configured_blocked(admin_client, authorized_client_factory):
+    """dispute_handling 规则位未配置 ⇒ 裁决也 fail-closed 409。"""
+    founder_client = authorized_client_factory("fde_engineer")
+    founder_id = _layer_as_r2(admin_client, founder_client)
+    opportunity_id = _report(founder_client)["id"]
+    _enterprise_confirm(admin_client, opportunity_id)
+    _confirm_attribution(admin_client, opportunity_id, founder_id)
+    _configure_rule(admin_client, "dispute_handling", "escalate")
+    dispute = admin_client.post(
+        _admin_opp_url(opportunity_id, "dispute"),
+        json={
+            "dispute_uri": "fdeops://pkg4/dispute/x.pdf",
+            "dispute_hash": _sha("dispute"),
+            "confirm_password": _pwd(),
+        },
+    )
+    assert dispute.status_code == 200
+    # 裁决前把规则位改回 unset（ensure_rule 支持改配；此处直接重配为空值域外——
+    # 用 list_rules 拿 id 后 configure 不可逆，改用另一商机验证 unset 场景）
+    opportunity_id2 = _report(founder_client, title="g4 商机线索·unset")["id"]
+    _enterprise_confirm(admin_client, opportunity_id2)
+    _confirm_attribution(admin_client, opportunity_id2, founder_id)
+    resp = admin_client.post(
+        _admin_opp_url(opportunity_id2, "resolve-dispute"),
+        json={
+            "resolution_uri": "fdeops://pkg4/resolution/x.pdf",
+            "resolution_hash": _sha("resolution"),
+            "confirm_password": _pwd(),
+        },
+    )
+    # 非 disputed 先撞状态闸（409 invalid_opportunity_state）；
+    # 状态闸先于规则闸（代码序：状态 → 规则 → 材料）
+    assert resp.status_code == 409

@@ -25,6 +25,7 @@ from fde_api.commercial.attribution_service import (
     record_settlement,
     reassign_attribution,
     renew_protection,
+    resolve_dispute,
     serialize_rule,
     set_protection,
 )
@@ -675,6 +676,23 @@ def mark_disputed_route(opportunity_id: str):
             opportunity_id=opportunity_id,
             dispute_uri=payload.get("dispute_uri"),
             dispute_hash=payload.get("dispute_hash"),
+            confirm_password=payload.get("confirm_password"),
+        )
+        return jsonify({"data": data, "error": None})
+
+
+@admin_commercial_blueprint.post("/opportunities/<opportunity_id>/resolve-dispute")
+@require_auth
+def resolve_dispute_route(opportunity_id: str):
+    """争议裁决解冻（衔接方案包4 B-2 单向门修复；仅 disputed 可解冻）。"""
+    payload = _json_payload()
+    with db.session() as session, session.begin():
+        data = resolve_dispute(
+            session,
+            actor=g.current_user,
+            opportunity_id=opportunity_id,
+            resolution_uri=payload.get("resolution_uri"),
+            resolution_hash=payload.get("resolution_hash"),
             confirm_password=payload.get("confirm_password"),
         )
         return jsonify({"data": data, "error": None})

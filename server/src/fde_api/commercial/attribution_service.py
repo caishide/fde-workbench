@@ -596,6 +596,9 @@ def serialize_opportunity(
         "rule_snapshot": row.rule_snapshot,
         "withdrawn_at": row.withdrawn_at.isoformat() if row.withdrawn_at else None,
         "disputed_at": row.disputed_at.isoformat() if row.disputed_at else None,
+        "dispute_resolved_at": (
+            row.dispute_resolved_at.isoformat() if row.dispute_resolved_at else None
+        ),
         # 派生事实：企业是否已自助注册（**注册不改变归属**——结构性保证的可见证据）
         "enterprise_registered": (
             _enterprise_project_count(session, row.enterprise_code) > 0
@@ -1359,6 +1362,75 @@ def mark_disputed(
             "changed": True,}
 
 
+def resolve_dispute(
+    session: Session,
+    *,
+    actor: User,
+    opportunity_id: object,
+    resolution_uri: object,
+    resolution_hash: object,
+    confirm_password: object,
+) -> dict[str, Any]:
+    """争议裁决解冻（衔接方案包4；B-2 单向门修复，2026-12-12）。
+
+    ``disputed`` 此前无任何回出口（status 全部赋值点无一回到
+    ``attribution_confirmed``）⇒ ``dispute_handling`` 规则位一旦配了就是
+    「永久冻结开关」。本动作补出单向门：
+
+    - **谁可裁**：仅平台 admin（``_require_admin``）＋ 密码确认（高风险
+      写，与 ``mark_disputed`` 同款）；
+    - **何时可裁**：仅 ``status='disputed'`` 的商机（其他状态 409
+      ``invalid_opportunity_state``——裁决是对「争议中」的收口动作，
+      不是通用状态改写器）；
+    - **裁决依据**：必填裁决材料指针 + 指纹（``resolution_uri``/
+      ``resolution_hash``，证据红线：原件不入库，与 ``mark_disputed``
+      争议材料同构）；
+    - **落点**：``status → 'attribution_confirmed'``（回到争议前最后一次
+      确权态；保护期等附属事实零触碰——解冻不重置保护期，保护期语义归
+      各自规则位管）；
+    - **留痕**：``dispute_resolved_at`` + 裁决材料指针/指纹覆写
+      ``dispute_uri``/``dispute_hash`` 字段位（争议字段族一体：原争议材
+      料已被裁决材料替代，完整链条在 operation_events 事件流里可回放）；
+    - **幂等边界**：非 disputed 调用一律 409，无幂等短路（裁决是低频
+      人工动作，重复调用属操作异常，显式暴露优于静默吞掉）。
+    """
+    _require_admin(actor)
+    _confirm_password(session, actor, confirm_password)
+    require_rule_configured(session, "dispute_handling")
+    row = _load(session, opportunity_id, for_update=True)  # M-5.1：写路径行锁
+    if row.status != "disputed":
+        raise _error(
+            "invalid_opportunity_state",
+            f"当前状态 {row.status} 无争议可裁决（仅 disputed 可解冻）。",
+            409,
+        )
+    uri = _require_uri(resolution_uri, "resolution_uri")
+    digest = _require_sha256(resolution_hash, "resolution_hash")
+    row.status = "attribution_confirmed"
+    row.dispute_resolved_at = _now()
+    row.dispute_uri = uri
+    row.dispute_hash = digest
+    row.rule_snapshot = rule_status_snapshot(session)
+    session.flush()
+    record_event(
+        session,
+        actor,
+        "commercial_opportunity_dispute_resolved",
+        actor,
+        {
+            "request_id": str(uuid4()),
+            "opportunity_id": row.id,
+            "resolution_uri": uri,
+            "resolution_hash": digest,
+            "disputed_at": row.disputed_at.isoformat() if row.disputed_at else None,
+        },
+    )
+    return {"opportunity": serialize_opportunity(
+                session, row, actor=actor, enforce_ownership=False
+            ),
+            "changed": True,}
+
+
 def withdraw_opportunity(
     session: Session, *, actor: User, opportunity_id: object
 ) -> dict[str, Any]:
@@ -1439,6 +1511,7 @@ __all__ = [
     "list_opportunities",
     "list_rules",
     "mark_disputed",
+    "resolve_dispute",
     "protection_effective_status",
     "record_customer_choice",
     "record_match",
