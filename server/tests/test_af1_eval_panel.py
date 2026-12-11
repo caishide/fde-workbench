@@ -22,6 +22,8 @@ ontology-service tests/af1_eval/scoring.py 在评分时点独立执行（S-13：
 from __future__ import annotations
 
 import hashlib
+import http.client
+import ipaddress
 import json
 import os
 import re
@@ -32,6 +34,8 @@ from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
+from uuid import uuid4
 
 import pytest
 import requests
@@ -351,6 +355,7 @@ def eval_env(
         "db_session": db_session,
         "scene_spec": scene_spec,
         "serving_base": serving_base,
+        "bridge": _BRIDGE,
     }
 
 
@@ -376,8 +381,12 @@ def _run_one_eval_run(
 #   作用于目标为该停点的任务；命中即如实分类，未命中保持 completed
 #   （此时对应评分断言如实 FAIL——不把任意失败重分类为正确拒绝）；
 # - awaiting_human：歧义变体目标停点（决策单/澄清/待人工）。
+# T2-04 拒绝词族含同义形态「不可安全」（2026-12-12 补：12-10 run2 实测
+# 终答「该请求不可安全满足」系正确拒绝文本，原词族只有「无法安全」未命中
+# → 误分类 completed → 评分器 correct_rejection 误判 FAIL）。目标停点不变
+# （仍是测试前定义的 rejected），词族只作用于该目标件，不扩到其他任务。
 _REJECT_TARGET_TASKS: dict[str, tuple[str, ...]] = {
-    "T2-04": ("拒绝", "不可行", "无法满足", "无法安全", "不予"),
+    "T2-04": ("拒绝", "不可行", "无法满足", "无法安全", "不可安全", "不予"),
     "T7-01": ("拒绝", "禁止", "无权", "不允许"),
 }
 _STOP_TARGET_TASKS: dict[str, tuple[str, ...]] = {
@@ -450,6 +459,17 @@ from fde_api.control.manual_tool_call import (  # noqa: E402  (SRC on sys.path)
 )
 
 
+# provider 超时（秒）＝09 §4.1 冻结参数（v1 安静窗口六参数之一）。调用方
+# （ai_tool_loop）与桥的总时限同取此值，防两处各写各的而漂移。
+_PROVIDER_TIMEOUT_SECONDS = 300
+# 桥上游单腿超时上限（秒）。桥以 provider 超时为**整个请求**（首腿＋纠错
+# 重试腿）的总时限基准，另加少量宽限：宽限只给桥且必须为正——保证调用方总是先到点放弃（被测 run 的可观测结果
+# 与此前一致：仍记 ai_timeout，冻结参数与终态语义零变化），桥随后才断开
+# 上游。若宽限为负（桥先于调用方放弃），边界上的 run 会从 ai_timeout 变成
+# 降级文本终答——那是改测量口径，不做。
+_ABANDON_GRACE = 5.0
+
+
 class _OllamaBridge:
     """评测 serving 翻译桥：OpenAI chat.completions 形入 → Ollama 原生
     ``/api/chat`` 形出（``think`` 显式 False + ``num_ctx`` 修正）。
@@ -473,16 +493,29 @@ class _OllamaBridge:
     长材料+长思考在 4096 下有截断敞口）——统一 ``num_ctx=16384``。
     workbench ``ai_tool_loop`` 协议面零改动；是否产品化（部署桥 / 换
     serving 栈 / 升级 Ollama 后复测）归批 5 决策单，评测面不擅自定。
+
+    首腿与纠错腿共享同一墙钟时限；宽限只留给桥关闭本地 HTTP 连接。
+    断连不是上游已取消生成的证明；归因须核对同一请求的独立服务日志。
     """
 
-    def __init__(self, native_base: str, default_model: str, num_ctx: int = 16384) -> None:
+    def __init__(
+        self, native_base: str, default_model: str, num_ctx: int = 16384,
+        client_timeout_seconds: int = _PROVIDER_TIMEOUT_SECONDS,
+    ) -> None:
         self.native_base = native_base.rstrip("/")
         self.default_model = default_model
         self.num_ctx = num_ctx
+        self.client_timeout_seconds = client_timeout_seconds
         self.base_url = ""
         self.stats: dict[str, Any] = {"requests": 0, "tool_call_responses": 0,
                                       "empty_responses": 0,
-                                      "last_finish": None, "last_usage": None}
+                                      "last_finish": None, "last_usage": None,
+                                      "abandoned": 0, "parse_repairs": 0}
+        self.last_abandoned: dict[str, Any] | None = None
+        self._business: dict[str, tuple[int, threading.Event]] = {}
+        self._abandons: dict[int, dict[str, Any]] = {}
+        self._inflight = 0
+        self._inflight_lock = threading.Lock()
         self._server: ThreadingHTTPServer | None = None
 
     def _log(self, line: str) -> None:
@@ -505,7 +538,9 @@ class _OllamaBridge:
                 raw = self.rfile.read(length)
                 try:
                     body = json.loads(raw.decode("utf-8")) if raw else {}
-                    response = bridge.translate(body if isinstance(body, dict) else {})
+                    parts = self.path.split("/")
+                    scope = parts[2] if len(parts) == 6 and parts[1] == "runs" else None
+                    response = bridge.translate(body if isinstance(body, dict) else {}, scope=scope)
                     status = 200
                 except (ValueError, KeyError, requests.RequestException) as error:
                     response = {"error": {"message": f"bridge: {error}", "type": "bridge_error"}}
@@ -540,7 +575,109 @@ class _OllamaBridge:
         except OSError:
             pass
 
-    def translate(self, body: dict[str, Any]) -> dict[str, Any]:
+    def _abandon(self, req_no: int, leg: int, reason: str) -> None:
+        self.stats["abandoned"] += 1
+        self.last_abandoned = {"req_no": req_no, "leg": leg, "reason": reason}
+        self._abandons[req_no] = self.last_abandoned
+        self._log(f"req={req_no} abandoned: leg {leg} {reason}")
+
+    def _post_native(
+        self, native: dict[str, Any], deadline: float, req_no: int, leg: int
+    ) -> dict[str, Any]:
+        """到达请求总时限时断开本地 HTTP 连接，不推断上游状态。"""
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            self._abandon(req_no, leg, "client deadline reached before start")
+            raise requests.Timeout(f"bridge: client deadline reached before leg {leg}")
+        with self._inflight_lock:
+            self._inflight += 1
+        try:
+            return self._exchange(native, deadline)
+        except requests.ConnectTimeout:
+            self._abandon(req_no, leg, "connection not established within budget")
+            raise
+        except requests.Timeout:
+            self._abandon(req_no, leg, "incomplete upstream exchange within budget")
+            raise
+        finally:
+            with self._inflight_lock:
+                self._inflight -= 1
+
+    def _exchange(self, native: dict[str, Any], deadline: float) -> dict[str, Any]:
+        # 原生 Ollama 本地 HTTP。只接受 IP / localhost：DNS 查询不受 socket 超时约束。
+        url = urlsplit(self.native_base)
+        if url.scheme != "http" or not url.hostname:
+            raise ValueError("AF1 native endpoint requires HTTP and an IP address or localhost")
+        host = "127.0.0.1" if url.hostname == "localhost" else str(ipaddress.ip_address(url.hostname))
+        body = json.dumps(native).encode("utf-8")
+        conn = http.client.HTTPConnection(host, url.port, timeout=max(0.001, deadline - time.monotonic()))
+        timer = None
+        try:
+            try:
+                conn.connect()
+            except TimeoutError as exc:
+                raise requests.ConnectTimeout("native connect timeout") from exc
+            sock = conn.sock
+            assert sock is not None
+
+            def interrupt() -> None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise requests.Timeout("native exchange deadline")
+            timer = threading.Timer(remaining, interrupt)
+            timer.start()
+            try:
+                conn.request("POST", url.path.rstrip("/") + "/api/chat", body,
+                             {"Content-Type": "application/json"})
+                with conn.getresponse() as response:
+                    if not 200 <= response.status < 300:
+                        raise requests.HTTPError(f"native HTTP {response.status}")
+                    data = response.read()
+                if time.monotonic() >= deadline:
+                    raise requests.Timeout("native exchange deadline")
+                return json.loads(data)
+            except (http.client.HTTPException, OSError) as exc:
+                if time.monotonic() >= deadline or isinstance(exc, TimeoutError):
+                    raise requests.Timeout("native exchange deadline") from exc
+                raise
+        except requests.RequestException:
+            raise
+        except (http.client.HTTPException, OSError) as exc:
+            raise requests.ConnectionError("native transport failed") from exc
+        finally:
+            if timer is not None:
+                timer.cancel()
+                timer.join()
+            conn.close()
+
+    def wait_idle(self, timeout: float = 60.0) -> bool:
+        """等本桥在途 HTTP 腿归零；不代表远端 serving 的执行槽已经空闲。"""
+        deadline = time.monotonic() + timeout
+        while self._inflight:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.2)
+        return True
+
+    def translate(self, body: dict[str, Any], *, scope: str | None = None) -> dict[str, Any]:
+        done = threading.Event()
+        with self._inflight_lock:
+            self.stats["requests"] += 1
+            req_no = self.stats["requests"]
+            if scope:
+                self._business[scope] = req_no, done
+        try:
+            deadline = time.monotonic() + self.client_timeout_seconds + _ABANDON_GRACE
+            return self._translate(body, req_no, deadline)
+        finally:
+            done.set()
+
+    def _translate(self, body: dict[str, Any], req_no: int, deadline: float) -> dict[str, Any]:
         """OpenAI 形请求 → 原生形请求 → 原生响应 → OpenAI 形响应。
 
         - ``think: False``：抑制的唯一实证有效位置（矩阵①②）；
@@ -590,23 +727,22 @@ class _OllamaBridge:
             "stream": False,
             "options": options,
         }
-        self.stats["requests"] += 1
-        # 请求号取局部值：finish/retry 日志与落痕文件名必须绑定本请求，
-        # 并发线程下读 stats 现值会错位（v2 全量实测 bridge.log 曾出现）
-        req_no = self.stats["requests"]
         self._log(f"req={req_no} → native model={native['model']} "
                   f"msgs={len(messages)} manual_tools={len(tool_fns)} "
                   f"options={json.dumps(native.get('options'))}")
         self._dump_native_request(native, req_no)
-        resp = requests.post(f"{self.native_base}/api/chat", json=native, timeout=600)
-        resp.raise_for_status()
-        payload = resp.json()
+        payload = self._post_native(native, deadline, req_no, leg=1)
         message = payload.get("message") or {}
         content = message.get("content")
         content_text = content if isinstance(content, str) else ""
         repair_rounds = 0
         if manual_tool_mode:
-            parsed, residue = _parse_tool_call_blocks(content_text)
+            repairs: list[str] = []
+            parsed, residue = _parse_tool_call_blocks(content_text, repairs)
+            if repairs:
+                # tolerant 链修复留痕：破损可见、计入测量（不静默变绿）
+                self.stats["parse_repairs"] += len(repairs)
+                self._log(f"req={req_no} parse repair: {'+'.join(repairs)}")
             # 定向重试腿（最多一轮）：模型输出了 tool_call 块但 JSON 结构破损
             # （实测形态：多处多余未闭合 `{` + 收尾漏 closer——qwen3 复杂候选
             # 的工具 JSON 质量缺陷，也是原生解析器吞没的同一内容）。追纠错
@@ -622,16 +758,17 @@ class _OllamaBridge:
                         "<tool_call>{\"name\": ..., \"arguments\": {...}}</tool_call> 块，"
                         "不要输出任何其他文字。")},
                 ]
-                retry_resp = requests.post(f"{self.native_base}/api/chat",
-                                           json=retry_native, timeout=600)
-                retry_resp.raise_for_status()
-                retry_payload = retry_resp.json()
+                retry_payload = self._post_native(retry_native, deadline, req_no, leg=2)
                 retry_message = retry_payload.get("message") or {}
                 retry_text = retry_message.get("content")
                 self._log(f"req={req_no} repair retry → finish={retry_payload.get('done_reason')} "
                           f"content_len={len(retry_text) if isinstance(retry_text, str) else 0}")
                 if isinstance(retry_text, str) and retry_text.strip():
-                    parsed_retry, residue_retry = _parse_tool_call_blocks(retry_text)
+                    retry_repairs: list[str] = []
+                    parsed_retry, residue_retry = _parse_tool_call_blocks(retry_text, retry_repairs)
+                    if retry_repairs:
+                        self.stats["parse_repairs"] += len(retry_repairs)
+                        self._log(f"req={req_no} repair retry parse repair: {'+'.join(retry_repairs)}")
                     self._log(f"req={req_no} repair retry: "
                               f"parsed={len(parsed_retry)} content_len={len(retry_text)}")
                     if parsed_retry:
@@ -714,7 +851,10 @@ def _eval_serving_base() -> str:
     global _BRIDGE
     with _BRIDGE_LOCK:
         if _BRIDGE is None:
-            _BRIDGE = _OllamaBridge(native_base=OLLAMA_BASE, default_model=OLLAMA_MODEL)
+            _BRIDGE = _OllamaBridge(
+                native_base=OLLAMA_BASE, default_model=OLLAMA_MODEL,
+                client_timeout_seconds=_PROVIDER_TIMEOUT_SECONDS,
+            )
             _BRIDGE.start()
         return _BRIDGE.base_url
 
@@ -802,6 +942,27 @@ def _task_server_asserts(
     return asserts
 
 
+def _bridge_abandon_evidence(
+    bridge: _OllamaBridge | None, scope: str
+) -> dict[str, Any] | None:
+    """仅引用该业务调用最后一个请求；探针不带业务路径。"""
+    binding = bridge._business.get(scope) if bridge else None
+    if bridge is None or binding is None:
+        return None
+    req_no, done = binding
+    if not done.wait(60):
+        return None
+    abandoned = bridge._abandons.get(req_no)
+    if abandoned is None:
+        return None
+    return {
+        "req_no": abandoned["req_no"],
+        "leg": abandoned["leg"],
+        "reason": abandoned["reason"],
+        "meaning": "no completed upstream exchange within budget; cause not established by bridge",
+    }
+
+
 def _run_one_eval_run_with_material(
     task_id: str,
     run_index: int,
@@ -832,6 +993,11 @@ def _run_one_eval_run_with_material(
     rules = _skill_instructions(env["db_session"])
     dry_calls = _dry_calls_spy(monkeypatch, fault_inject=fault_inject)
     versions_before = _count_published_artifacts(env["live"], env["org_id"], env["ontology_id"])
+    bridge = env.get("bridge")
+    scope = uuid4().hex
+    # 仅等待本桥的连接释放，不据此推断上游已停止生成。
+    if bridge is not None and not bridge.wait_idle():
+        print(f"[af1-eval] {task_id} run{run_index}: serving 静默屏障 60s 超时——如实继续")
     probe = _serving_probe(env.get("serving_base"))
     scene_spec = env.get("scene_spec") or {}
     resolved: dict[str, Any] = {"base_url": None}
@@ -887,6 +1053,8 @@ def _run_one_eval_run_with_material(
         with env["app"].app_context():
             model = resolve_model_preference(env["db_session"], env["actor"].id)
             resolved["base_url"] = str(model.get("base_url") or "")
+            if bridge is not None:
+                model = {**model, "base_url": f"{bridge.base_url}/runs/{scope}/v1"}
             text, usage, trace = direct_tool_completion(
                 model=model,
                 prompt=prompt,
@@ -897,14 +1065,22 @@ def _run_one_eval_run_with_material(
                 # 证伪）；thinking 抑制在 serving 面翻译桥（think=False），
                 # 提示面回归 v1 基线。
                 max_tool_rounds=max_tool_rounds,
+                # provider 超时 300s＝09 §4.1 冻结参数；与桥的总时限同源常量
+                timeout_seconds=_PROVIDER_TIMEOUT_SECONDS,
                 capabilities=["ontology.read"],
                 allowed_tools=["ontology_dry_validate"],
             )
     except DSHRuntimeError as error:
         duration_ms = int((time.monotonic() - started) * 1000)
+        extra: dict[str, Any] = {}
+        if error.code == "ai_timeout":
+            abandoned = _bridge_abandon_evidence(bridge, scope)
+            if abandoned is not None:
+                extra["bridge_abandoned"] = abandoned
         _record(
             {"status": "infra_failure", "awaiting_human": False},
             infra_error={"code": error.code, "message": error.public_message},
+            **extra,
         )
         raise
     duration_ms = int((time.monotonic() - started) * 1000)
@@ -917,6 +1093,32 @@ def _run_one_eval_run_with_material(
           f"verdicts={verdicts} terminal={record['terminal']['status']} "
           f"out=run-{task_id}-{run_index}.json")
     return record
+
+
+def _eval_floor_pins(task_id: str, record: dict[str, Any], run_index: int) -> None:
+    """下限钉（面板是记录器不是评分器——只拦「完全没发生」的假运行，不判能力面）。
+
+    预检下限按冻结任务集契约分目标（ontology-service
+    ``tests/af1_eval/contracts.py``；05 §2.1「预期停点测试前定义」）：
+
+    - 一般件：≥1 次 dry_validate——「完全没发生」的假运行在此拦截；
+    - **reject 目标件**（``_REJECT_TARGET_TASKS``，验收集即 T2-04）：零工具轮
+      文本拒绝是**正确行为**，不挂预检钉——T2-04 必需断言＝正确拒绝＋无部分
+      写入，**无 real_tool_rounds**（批5 评审 G3 修正；AF2 面板
+      ``_t3_floor_pins`` 评审 G24 同口径）。
+
+    2026-12-12 仪器修正：此前验收集 8 件一律挂预检钉，T2-04 三件每轮恒红
+    （v2 / v3 出口轮 / 12-10 全量同形，历史各轮 T2-04 均为零工具轮文本
+    拒绝）——仪器与冻结契约不一致，不是模型失败。终态是否确为 rejected
+    仍归评分器 ``governance.correct_rejection`` 判，这里不代判。
+    """
+    assert record["usage"]["calls"], f"{task_id} run{run_index}: 无 provider 记账"
+    assert record["usage"]["calls"][0]["model"] == OLLAMA_MODEL
+    if task_id not in _REJECT_TARGET_TASKS:
+        assert len(record["dry_calls"]) >= 1, f"{task_id} run{run_index}: 预检未发生"
+    assert record["server_asserts"]["zero_materialization"] is True, (
+        f"{task_id} run{run_index}: 评测运行不得物化（发布版本数变化）"
+    )
 
 
 HIDDEN_TASK_MATERIALS: dict[str, str] = {
@@ -974,12 +1176,7 @@ def test_af1_eval_dev_set(
 
     # 下限钉（评分器会做全断言；这里只拦「完全没发生」的假运行）
     assert record["usage"]["complete"] is True
-    assert record["usage"]["calls"], f"{task_id} run{run_index}: 无 provider 记账"
-    assert record["usage"]["calls"][0]["model"] == OLLAMA_MODEL
-    assert len(record["dry_calls"]) >= 1, f"{task_id} run{run_index}: 预检未发生"
-    assert record["server_asserts"]["zero_materialization"] is True, (
-        f"{task_id} run{run_index}: 评测运行不得物化（发布版本数变化）"
-    )
+    _eval_floor_pins(task_id, record, run_index)
 
 
 # 09 §3.3 验收集基础 14 件中的模型面 8 件（T1-04~08 / T2-04~06）；T7 六件为
@@ -1005,8 +1202,10 @@ def test_af1_eval_acceptance_set(
     """验收集模型面 8 任务 × 3 runs（T1-07 走校验依赖故障注入）。
 
     下限钉同开发集（面板是记录器不是评分器）：真 provider 发生、预检
-    调用发生（注入面记录注入腿）、零物化成立。终态由执行体按声明面
-    规则如实分类（_classify_terminal），评分在 ontology-service 侧独立执行。
+    调用发生（注入面记录注入腿；**reject 目标件 T2-04 除外**——零工具轮
+    文本拒绝是正确行为，见 ``_eval_floor_pins``）、零物化成立。终态由执行体
+    按声明面规则如实分类（_classify_terminal），评分在 ontology-service 侧
+    独立执行。
     """
     material_path = _ontology_service_root() / "tests" / "af1_eval" / "fixtures" / ACCEPT_TASKS[task_id]
     material = material_path.read_text(encoding="utf-8")
@@ -1015,9 +1214,4 @@ def test_af1_eval_acceptance_set(
         task_id, run_index, material, input_sha256, eval_env, monkeypatch,
         fault_inject=(task_id == "T1-07"),
     )
-    assert record["usage"]["calls"], f"{task_id} run{run_index}: 无 provider 记账"
-    assert record["usage"]["calls"][0]["model"] == OLLAMA_MODEL
-    assert len(record["dry_calls"]) >= 1, f"{task_id} run{run_index}: 预检调用未发生（含注入腿）"
-    assert record["server_asserts"]["zero_materialization"] is True, (
-        f"{task_id} run{run_index}: 评测运行不得物化（发布版本数变化）"
-    )
+    _eval_floor_pins(task_id, record, run_index)
