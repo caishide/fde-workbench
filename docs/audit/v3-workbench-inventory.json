@@ -1,10 +1,10 @@
 {
- "route_count": 586,
+ "route_count": 588,
  "blueprint_count": 60,
  "table_count": 175,
- "revision_count": 108,
+ "revision_count": 109,
  "heads": [
-  "a7c3e9f1b5d2"
+  "c4e8b2f6a9d3"
  ],
  "roots": [
   "ebb003a5c3a8"
@@ -98,6 +98,14 @@
     "deliverer_admissions"
    ],
    "add_column_tables": []
+  },
+  "c4e8b2f6a9d3": {
+   "file": "c4e8b2f6a9d3_solution_client_confirmation.py",
+   "down_revision": "a7c3e9f1b5d2",
+   "create_tables": [],
+   "add_column_tables": [
+    "project_solutions"
+   ]
   },
   "a7c9e1f3b5d7": {
    "file": "a7c9e1f3b5d7_audit_h02_ledger_idempotency.py",

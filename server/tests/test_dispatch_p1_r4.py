@@ -43,6 +43,8 @@ from fde_api.workbench.models import (
     Quote,
 )
 
+UTC = timezone.utc
+
 from conftest import SERVER_ROOT
 
 
@@ -91,6 +93,10 @@ def _published_package(db_session, *, candidates: tuple[User, ...] = ()):
         project_id=project.id, name="r4 方案", owner_user_id=admin.id
     )
     db_session.add(solution)
+    # §11.12 决策 4A：建包前置客户确认（闸上线后的夹具适配）
+    solution.client_confirmed_by = "客户方总经理"
+    solution.client_confirmed_at = datetime(2026, 12, 11, 2, 30, tzinfo=UTC)
+    solution.client_confirmation_method = "meeting"
     db_session.flush()
     quote = Quote(
         project_id=project.id,

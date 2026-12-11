@@ -92,6 +92,119 @@ def _load(session: Session, project_id: str, solution_id: str, *, update: bool =
     return solution
 
 
+# 衔接方案 §11.12 决策 4A（2026-12-11 拍板）：客户确认方式值域（与迁移
+# c4e8b2f6a9d3 CHECK 同值域）。「企业确认方案才派单」从文案要求落成可判定事实。
+CLIENT_CONFIRMATION_METHODS = ("verbal", "written", "meeting")
+_CLIENT_CONFIRM_PAYLOAD_KEYS = frozenset(
+    {
+        "version",
+        "confirm_password",
+        "client_confirmed_by",
+        "client_confirmed_at",
+        "client_confirmation_method",
+        "client_confirmation_evidence_uri",
+        "client_confirmation_evidence_sha256",
+    }
+)
+
+
+def confirm_solution(
+    *,
+    actor: User,
+    project_id: str,
+    solution_id: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """录入客户对方案的确认三要素（衔接方案 §11.12 决策 4A）。
+
+    语义与边界：
+
+    - **谁可录**：项目 can_manage（``_require_project_manager``）——客户
+      确认是交付侧商务事实，录错影响派单闸，不开放给 viewer；
+    - **人工确认**：必填 ``confirm_password``（高风险写；复用
+      ``auth/confirm`` 单点原语 + CR-047 15 分钟限流——新增高风险写一律
+      走该原语，不再新增复制）；
+    - **拍板人 ≠ 执行人**：``client_confirmed_by`` 是客户侧确认人**职务
+      泛称**（不填真实姓名，语义同 interview_minutes 三要素），
+      ``client_confirmed_by_user_id`` 由服务端落 **actor.id**（我方录人），
+      请求体传什么都不采纳；
+    - **三要素成套**：确认人 + 确认时刻（ISO 8601）+ 方式（verbal/
+      written/meeting 闭集）缺一即 400——半套事实不可判；
+    - **依据成对**：``client_confirmation_evidence_uri`` 与
+      ``_sha256`` 只允许成对出现或成对缺席（证据红线：原件不入库，
+      库里只有指针 + 指纹）；
+    - **首次后锁存**：已确认的方案再调用＝ 409（``already_confirmed``）
+      ——确认是商务事实不是配置，改错走「撤回交付包→重确认」链路，
+      不提供就地改写（防事后翻改洗掉原始确认记录）。
+    """
+    from fde_api.auth.confirm import PasswordConfirmError, require_password_confirm
+
+    if not isinstance(payload, dict) or set(payload) - _CLIENT_CONFIRM_PAYLOAD_KEYS:
+        _error("invalid_request", "客户确认字段无效。")
+    _version(payload.get("version"))  # 版本乐观锁格式校验（值在 _load 行上比对意义有限，格式必须合法）
+    confirmed_by = payload.get("client_confirmed_by")
+    confirmed_at_raw = payload.get("client_confirmed_at")
+    method = payload.get("client_confirmation_method")
+    if not isinstance(confirmed_by, str) or not confirmed_by.strip() or len(confirmed_by) > 120:
+        _error("invalid_request", "client_confirmed_by 必填（客户侧确认人职务泛称，≤120 字）。")
+    if not isinstance(confirmed_at_raw, str) or not confirmed_at_raw:
+        _error("invalid_request", "client_confirmed_at 必填（ISO 8601 确认时刻）。")
+    try:
+        confirmed_at = datetime.fromisoformat(confirmed_at_raw.replace("Z", "+00:00"))
+    except ValueError:
+        _error("invalid_request", "client_confirmed_at 必须是合法的 ISO 8601 时刻。")
+    if confirmed_at.tzinfo is None:
+        _error("invalid_request", "client_confirmed_at 必须带时区信息。")
+    if method not in CLIENT_CONFIRMATION_METHODS:
+        _error("invalid_request", "client_confirmation_method 只接受 " + "/".join(CLIENT_CONFIRMATION_METHODS) + "。")
+    evidence_uri = payload.get("client_confirmation_evidence_uri")
+    evidence_sha256 = payload.get("client_confirmation_evidence_sha256")
+    if (evidence_uri is None) != (evidence_sha256 is None):
+        _error("invalid_request", "确认依据 uri 与 sha256 必须成对提供或成对缺席。")
+    if evidence_uri is not None:
+        if not isinstance(evidence_uri, str) or not evidence_uri.strip() or len(evidence_uri) > 500:
+            _error("invalid_request", "client_confirmation_evidence_uri 必须是 ≤500 字的指针。")
+        if not isinstance(evidence_sha256, str) or len(evidence_sha256) != 64:
+            _error("invalid_request", "client_confirmation_evidence_sha256 必须是 64 位十六进制指纹。")
+        if any(ch not in "0123456789abcdef" for ch in evidence_sha256.lower()):
+            _error("invalid_request", "client_confirmation_evidence_sha256 必须是 64 位十六进制指纹。")
+
+    with db.session() as session, session.begin():
+        project = documents._load_project_for_update(session, project_id)
+        documents._require_project_manager(actor, project)
+        solution = _load(session, project.id, solution_id, update=True)
+        if solution.client_confirmed_by is not None:
+            _error("already_confirmed", "该方案已录入客户确认，不可重复确认。", 409)
+        try:
+            require_password_confirm(session, actor, payload.get("confirm_password"))
+        except PasswordConfirmError as error:
+            _error(error.code, error.message, error.status)
+        solution.client_confirmed_by = confirmed_by.strip()
+        solution.client_confirmed_at = confirmed_at
+        solution.client_confirmation_method = method
+        solution.client_confirmed_by_user_id = actor.id  # 我方录人＝当前操作者，请求体不可指定
+        solution.client_confirmation_evidence_uri = evidence_uri
+        solution.client_confirmation_evidence_sha256 = evidence_sha256
+        solution.version += 1
+        solution.updated_at = datetime.now(timezone.utc)
+        project.version += 1
+        record_event(
+            session,
+            actor,
+            "project_solution_client_confirmed",
+            project,
+            {
+                "solution_id": solution.id,
+                "solution_version": solution.version,
+                "client_confirmation_method": method,
+                "client_confirmed_at": confirmed_at.astimezone(timezone.utc).isoformat(),
+                "has_evidence": evidence_uri is not None,
+            },
+        )
+        session.flush()
+        return serialize_solution(solution)
+
+
 def _require_editable(solution: ProjectSolution, version: int):
     if solution.version != _version(version):
         _error("stale_version", "方案已被更新，请刷新后重试。", 409)
@@ -139,6 +252,19 @@ def serialize_solution(solution: ProjectSolution, session: Session | None = None
         # 降级徽标字段在传入 session 时按 run 实况推导（V11 UI 半边数据源）
         "generated_by": solution.generated_by,
         "agent_run_id": solution.agent_run_id,
+        # 客户确认摘要（衔接方案 §11.12 决策 4A）：读面吐状态与三要素，
+        # 依据只吐「在场与否」不吐指针/指纹（原件红线，指针无读面价值）
+        "client_confirmation": {
+            "confirmed": solution.client_confirmed_by is not None,
+            "client_confirmed_by": solution.client_confirmed_by,
+            "client_confirmed_at": (
+                solution.client_confirmed_at.astimezone(timezone.utc).isoformat()
+                if solution.client_confirmed_at is not None else None
+            ),
+            "client_confirmation_method": solution.client_confirmation_method,
+            "recorded_by_user_id": solution.client_confirmed_by_user_id,
+            "has_evidence": solution.client_confirmation_evidence_uri is not None,
+        },
         "opportunity_ids": [link.opportunity_id for link in solution.opportunities],
         "opportunities": [deepcopy(link.snapshot_json) for link in solution.opportunities],
         "source": deepcopy(solution.source_json),

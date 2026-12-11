@@ -1,8 +1,20 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, Float, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    JSON,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from fde_api.workbench.models import Base, TimestampMixin, VersionedMixin, new_uuid
@@ -18,6 +30,23 @@ class ProjectSolution(Base, TimestampMixin, VersionedMixin):
         # goal-d3（架构方案 §9 E3）：生成来源列化——此前骨架溯源藏在
         # source_json.kind；AI 不参与内容生成，'agent' 随 goal-d4 run 链启用。
         CheckConstraint("generated_by IN ('human', 'agent')", name="ck_project_solutions_generated_by"),
+        # 客户确认三闸（与迁移 c4e8b2f6a9d3 同款）：方式闭集／三要素成套／依据成对
+        CheckConstraint(
+            "client_confirmation_method IS NULL OR "
+            "client_confirmation_method IN ('verbal', 'written', 'meeting')",
+            name="ck_project_solutions_client_confirmation_method",
+        ),
+        CheckConstraint(
+            "client_confirmed_by IS NULL OR ("
+            "client_confirmed_at IS NOT NULL "
+            "AND client_confirmation_method IS NOT NULL)",
+            name="ck_project_solutions_client_confirmation_triple",
+        ),
+        CheckConstraint(
+            "client_confirmation_evidence_uri IS NULL OR "
+            "client_confirmation_evidence_sha256 IS NOT NULL",
+            name="ck_project_solutions_client_confirmation_evidence_pair",
+        ),
         UniqueConstraint("project_id", "legacy_source_key", name="uq_project_solutions_legacy_source"),
         Index("ix_project_solutions_project_status", "project_id", "status"),
     )
@@ -46,6 +75,21 @@ class ProjectSolution(Base, TimestampMixin, VersionedMixin):
         ForeignKey("industry_template_versions.id", ondelete="RESTRICT")
     )
     confidence: Mapped[float | None] = mapped_column(Float)
+    # —— 衔接方案 §11.12 决策 4A（2026-12-11 拍板）：客户确认六列 ——
+    # 「企业确认方案才派单」从文案要求落成可判定事实。全部可空：
+    # 未确认不是错，是未发生（存量行零变更）。
+    client_confirmed_by: Mapped[str | None] = mapped_column(
+        String(120)
+    )  # 客户侧确认人职务泛称（不填真实姓名，语义同 interview_minutes 三要素）
+    client_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    client_confirmation_method: Mapped[str | None] = mapped_column(
+        String(16)
+    )  # 值域 verbal/written/meeting（CHECK 闭集）
+    client_confirmed_by_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )  # 我方录人（拍板人 ≠ 执行人分离）
+    client_confirmation_evidence_uri: Mapped[str | None] = mapped_column(String(500))
+    client_confirmation_evidence_sha256: Mapped[str | None] = mapped_column(String(64))
     opportunities: Mapped[list[ProjectSolutionOpportunity]] = relationship(
         back_populates="solution", cascade="all, delete-orphan", order_by="ProjectSolutionOpportunity.sort_order"
     )

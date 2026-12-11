@@ -76,6 +76,13 @@ def update_solution(project_id, solution_id):
     return _data(service.update_solution(actor=g.current_user, project_id=project_id, solution_id=solution_id, payload=_payload()))
 
 
+@solutions_blueprint.post("/<solution_id>/client-confirmation")
+@require_auth
+def confirm_solution_client(project_id, solution_id):
+    """录入客户确认三要素（衔接方案 §11.12 决策 4A；create_package 派单闸数据源）。"""
+    return _data(service.confirm_solution(actor=g.current_user, project_id=project_id, solution_id=solution_id, payload=_payload())), 201
+
+
 @solutions_blueprint.post("/<solution_id>/archive")
 @require_auth
 def archive_solution(project_id, solution_id):

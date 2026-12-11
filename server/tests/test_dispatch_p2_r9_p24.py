@@ -38,6 +38,8 @@ from conftest import INITIAL_PASSWORD
 
 
 # ---------------------------------------------------------------- 基础件
+UTC = timezone.utc
+
 
 def _user(username: str, role: str = "admin") -> User:
     return User(
@@ -124,6 +126,10 @@ def _pooled_enterprise_setup(db_session, *, enterprise_code: str):
         project_id=project.id, name="r9 方案", owner_user_id=admin.id
     )
     db_session.add(solution)
+    # §11.12 决策 4A：建包前置客户确认（闸上线后的夹具适配）
+    solution.client_confirmed_by = "客户方总经理"
+    solution.client_confirmed_at = datetime(2026, 12, 11, 2, 30, tzinfo=UTC)
+    solution.client_confirmation_method = "meeting"
     db_session.flush()
     quote = Quote(
         project_id=project.id,
@@ -419,6 +425,10 @@ def test_package_on_direct_project_blocked(db_session, published_template):
         project_id=direct.id, name="r9d 方案", owner_user_id=admin.id
     )
     db_session.add(solution)
+    # §11.12 决策 4A：建包前置客户确认（闸上线后的夹具适配）
+    solution.client_confirmed_by = "客户方总经理"
+    solution.client_confirmed_at = datetime(2026, 12, 11, 2, 30, tzinfo=UTC)
+    solution.client_confirmation_method = "meeting"
     db_session.flush()
     quote = Quote(
         project_id=direct.id,

@@ -104,6 +104,10 @@ def _snapshot_payload(
     的是发布时刻装配输出，换手复用按行重建）；四装配键已由 B2 交付工位装配
     公式填充（见 ``_workbench_manifest``：SOP 段/行业模板/评测集按真身表
     现算、岗位卡恒空待激活），键集一次定型、测试钉锁。
+    对表修订记录（衔接方案 §11.12 决策 4A，2026-12-11 拍板）：+1 键
+    `client_confirmation`——客户确认摘要随快照冻结（confirmed/by/at/
+    method 四键；依据不进快照）。create_package 同轮加客户确认闸，
+    本键在建包时必非空 confirmed。
     """
     return {
         "package_id": package.id,
@@ -118,6 +122,18 @@ def _snapshot_payload(
         "data_systems": solution.data_systems,
         "schedule": solution.schedule,
         "risks_dependencies": solution.risks_dependencies,
+        # 衔接方案 §11.12 决策 4A：客户确认摘要随快照冻结（发布时刻）——
+        # 候选侧可判「企业已确认方案」；依据不进快照（指针/指纹是证据红线
+        # 资产，派单可见面只吐事实与方式）。
+        "client_confirmation": {
+            "confirmed": solution.client_confirmed_by is not None,
+            "client_confirmed_by": solution.client_confirmed_by,
+            "client_confirmed_at": (
+                solution.client_confirmed_at.astimezone(timezone.utc).isoformat()
+                if solution.client_confirmed_at is not None else None
+            ),
+            "client_confirmation_method": solution.client_confirmation_method,
+        },
         "quote_id": quote.id,
         "quote_version": quote.version,
         "quote_tier": quote.tier,
@@ -300,6 +316,18 @@ def create_package(
             "verifier_role_required", "只有平台侧（admin/project_lead）可建交付包。", 403
         )
     solution, project, module_ids, industry = _load_context(session, solution_id)
+    # 衔接方案 §11.12 决策 4A（2026-12-11 拍板）：客户确认闸——「企业确认
+    # 方案才派单」从文案要求落成机械闸。方案未录客户确认三要素即拒绝建包
+    # （fail-closed 409）；确认数据由 solutions.confirm_solution 写面录入
+    # （can_manage + 密码确认 + 三要素成套）。存量包零影响：本闸只在
+    # create（draft 起点）生效，已存在的包不回溯校验。
+    if solution.client_confirmed_by is None:
+        raise DispatchServiceError(
+            "client_confirmation_required",
+            "方案尚未录入客户确认（§11.12 决策 4A），不能创建交付包。"
+            "请先经 POST /solutions/<id>/client-confirmation 录入确认三要素。",
+            409,
+        )
     # P2-4 私单封堵（派单设计 §8.5）H3 渠道正交：交付包只能建在派单线项目上。
     try:
         ensure_package_channel(project)

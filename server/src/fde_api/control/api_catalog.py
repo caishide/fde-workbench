@@ -60,6 +60,7 @@ ENTRIES = [
     ("solutions.health", "GET", S + "/{solution_id}/health", "读取方案健康度评分（模板覆盖率/引用完整性/报价合法）", ""),
     ("solutions.export_sow", "POST", S + "/{solution_id}/export-sow", "将已保存方案版本导出 SOW，内容保持原样，不重新 AI 推演", "version；返回文档及异步生成引用，完成后在文件库查看"),
     ("solutions.archive", "POST", S + "/{solution_id}/archive", "弃用方案，需当前账号密码二次确认；保留已有文件", "version；密码由专用确认通道输入，禁止传给模型"),
+    ("solutions.client_confirmation", "POST", S + "/{solution_id}/client-confirmation", "录入客户对方案的确认三要素（衔接方案 §11.12 决策 4A；确认后方可创建交付包，create_package 客户确认闸数据源）", "version,confirm_password,client_confirmed_by,client_confirmed_at,client_confirmation_method；可选 client_confirmation_evidence_uri,client_confirmation_evidence_sha256"),
     ("documents.create", "POST", D, "创建其他业务文档身份，不等于生成文件；新 SOW 使用 solutions.export_sow", "document_type,expected_version；可选 template_version_id,business_category。历史 source_opportunity_ids/generation_scope 与 source_opportunity_id 接口仅兼容旧流程。项目计划类型为 project_plan_progress"),
     ("documents.draft", "PATCH", D + "/{document_id}/draft", "编辑文档草稿", "version；field_overrides,rich_text,list_selections"),
     ("documents.generate", "POST", D + "/{document_id}/generate", "提交生成；异步产物自动归档文件库", "version"),
@@ -152,6 +153,7 @@ EXTERNAL_EFFECT_KEYS = frozenset({
 # N5（G-02）补两条——发起 workflow/agent run 走受控提议通道（AI 不代发起 run）
 CONFIRMATION_KEYS = frozenset({
     "solutions.export_sow",
+    "solutions.client_confirmation",
     "documents.generate",
     "dispatch.packages_match_ai_decision",
     "workflows.run_start",

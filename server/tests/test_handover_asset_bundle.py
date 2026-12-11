@@ -311,7 +311,8 @@ def test_compat_carried_keys_still_strict(delivery_case, d4_app, monkeypatch) ->
 def test_snapshot_payload_key_set_pinned(db_session) -> None:
     """§2.3 快照字段清单键集钉（此前无测试硬钉——E-1 对表修订同时补闸）。
 
-    27 键闭集 = 既有 26 键 + workbench_manifest（拍板 E-1 对表修订记录）。
+    28 键闭集 = 既有 27 键 + client_confirmation（衔接方案 §11.12 决策 4A
+    对表修订记录：确认摘要随快照冻结，依据不进快照）。
     任何再增删必须先改本钉并同步修订 packages.py docstring 的对表记录。
     B2 换代（2026-11-28）：_snapshot_payload 接 session（装配公式查真身表）。
     """
@@ -327,7 +328,8 @@ def test_snapshot_payload_key_set_pinned(db_session) -> None:
     assert frozenset(payload.keys()) == frozenset({
         "package_id", "solution_id", "solution_version", "project_id", "name",
         "business_category", "design_markdown", "deliverables", "acceptance_criteria",
-        "data_systems", "schedule", "risks_dependencies", "quote_id", "quote_version",
+        "data_systems", "schedule", "risks_dependencies", "client_confirmation",
+        "quote_id", "quote_version",
         "quote_tier", "quote_low", "quote_high", "b_layer_score", "required_modules",
         "required_industry", "onsite_required", "seat_lead", "seat_delivery",
         "seat_consult", "seat_qa", "published_at", "workbench_manifest",
