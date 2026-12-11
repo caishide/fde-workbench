@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Mapping
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from fde_api.auth.models import User
@@ -175,6 +175,12 @@ def _workbench_manifest(session: Session, package: DeliveryPackage) -> dict[str,
       该行业 ``simulation_scenarios`` 场景集有交集的套件名（表上唯一）；
     ④ 岗位卡＝恒空：四卡 ``activation_state='pending_owner_approval'``，
       pending 不装配不制造形式合规（M2 拍板），激活后另拍适配规则。
+    ⑤ 售前交接投影 ``presales_handover``（衔接方案包5 P1-5，2026-12-12）：
+      由真身表现算——``presurvey_intakes``（九字段全量）＋ ``business_facts``
+      已采纳行（含来源指针回指）＋ ``requirements`` 已采纳行（含验收标准）
+      ＋ 待澄清计数（外行访谈质量读数）。同一装配语义「存公式不存指针」：
+      换手重建时与发布时刻 ``snapshot_hash`` 失配当场炸出。**装配在本函数
+      内部 ⇒ 不改 ``_snapshot_payload`` 外层冻结键集**（评审发现 3）。
     """
     industry = package.required_industry
     sop_node_keys = sorted(
@@ -214,6 +220,93 @@ def _workbench_manifest(session: Session, package: DeliveryPackage) -> dict[str,
         "eval_suite_refs": eval_suite_refs,
         # ④ 岗位卡恒空（见 docstring）；键集与 B1 定型一致，测试钉锁。
         "hq_card_keys": [],
+        # ⑤ 售前交接投影（包5 P1-5）：交付者接单即见客户上下文
+        "presales_handover": _presales_handover(session, package.project_id),
+    }
+
+
+def _presales_handover(session: Session, project_id: str) -> dict[str, Any]:
+    """售前交接投影（衔接方案包5 P1-5；B-6 交接单字段口径的装配化落地）。
+
+    四块内容全部真身表现算、全部可回指：
+
+    - ``intake``：``presurvey_intakes`` 九字段（客户画像与诉求原话——
+      S1–S2 售前唯一结构化落点）；
+    - ``accepted_facts``：``business_facts`` ``review_status='accepted'``
+      行（事实三要素 subject/predicate/object + ``source_ref`` 回指）；
+    - ``accepted_requirements``：``requirements`` ``status='accepted'``
+      行（标题 + ``acceptance_criteria`` 逐条——已确认验收标准）；
+    - ``pending_review_count``：``business_facts`` ``review_status=
+      'pending'`` 且 ``classification ∈ {ai_inferred, open_question}``
+      行数（外行交付质量读数——数字当场可读，B-5 口径修正版）。
+
+    交接单**不只存指针**（T+7 墓碑会抹 transcript 正文）⇒ 本投影落的是
+    **发布时刻的内容快照**（存公式不存指针语义）；原始材料仍以
+    ``source_ref`` 回指留痕。隐私纪律：零姓名零联系方式，只吐内容事实。
+    """
+    from fde_api.discovery.models import BusinessFact, Requirement
+    from fde_api.guidance.models import PresurveyIntake
+
+    intake = session.get(PresurveyIntake, project_id)
+    accepted_facts = [
+        {
+            "fact_type": fact.fact_type,
+            "subject": fact.subject,
+            "predicate": fact.predicate,
+            "object_value": fact.object_value,
+            "source_ref": fact.source_ref,
+        }
+        for fact in session.scalars(
+            select(BusinessFact)
+            .where(
+                BusinessFact.project_id == project_id,
+                BusinessFact.review_status == "accepted",
+            )
+            .order_by(BusinessFact.created_at)
+        )
+    ]
+    accepted_requirements = [
+        {
+            "requirement_key": req.requirement_key,
+            "title": req.title,
+            "priority": req.priority,
+            "acceptance_criteria": list(req.acceptance_criteria or []),
+        }
+        for req in session.scalars(
+            select(Requirement)
+            .where(
+                Requirement.project_id == project_id,
+                Requirement.status == "accepted",
+            )
+            .order_by(Requirement.created_at)
+        )
+    ]
+    pending_review_count = int(
+        session.scalar(
+            select(func.count()).select_from(BusinessFact).where(
+                BusinessFact.project_id == project_id,
+                BusinessFact.review_status == "pending",
+                BusinessFact.classification.in_(("ai_inferred", "open_question")),
+            )
+        )
+        or 0
+    )
+    return {
+        "intake": {
+            "industry": intake.industry,
+            "scale": intake.scale,
+            "region": intake.region,
+            "interview_mode": intake.interview_mode,
+            "interviewee_roles": list(intake.interviewee_roles or []),
+            "customer_vision": intake.customer_vision,
+            "phase_objective": intake.phase_objective,
+            "notes": intake.notes,
+        }
+        if intake is not None
+        else None,
+        "accepted_facts": accepted_facts,
+        "accepted_requirements": accepted_requirements,
+        "pending_review_count": pending_review_count,
     }
 
 

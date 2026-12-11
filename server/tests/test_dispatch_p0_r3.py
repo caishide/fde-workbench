@@ -475,6 +475,7 @@ def test_package_response_field_whitelist(api_context):
         "industry_template_refs",
         "eval_suite_refs",
         "hq_card_keys",
+        "presales_handover",  # 包5 P1-5（2026-12-12）：售前交接投影
     }
     # 金额字段只允许 delivery_seat_amount（=final_amount×35% 五席位交付席位，发布物化）
     assert payload["delivery_seat_amount"] == 7000.0

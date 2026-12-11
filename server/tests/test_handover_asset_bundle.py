@@ -338,6 +338,7 @@ def test_snapshot_payload_key_set_pinned(db_session) -> None:
     assert set(manifest.keys()) == {
         "required_modules", "required_industry", "sop_node_keys",
         "industry_template_refs", "eval_suite_refs", "hq_card_keys",
+        "presales_handover",  # 包5 P1-5（2026-12-12）：售前交接投影
     }
 
 
@@ -347,6 +348,8 @@ def test_workbench_manifest_deterministic_rebuild(db_session) -> None:
     B2 换代（2026-11-28）：装配公式查真身表——SOP 段键来自 conftest 灌入的
     种子闭集（S5–S13 九键）；本例行业 "manufacturing" 无行业模板与场景行
     ⇒ 两 refs 空、岗位卡恒空。逐位确定性见 test_dispatch_workbench_manifest。
+    包5（2026-12-12）：+presales_handover 投影键（DeliveryPackage() 无
+    project_id ⇒ 投影空壳结构：intake=None、三空集合、计数 0）。
     """
     left = DeliveryPackage()
     left.required_modules = ["m3", "m1"]
@@ -363,6 +366,13 @@ def test_workbench_manifest_deterministic_rebuild(db_session) -> None:
         "industry_template_refs": [],
         "eval_suite_refs": [],
         "hq_card_keys": [],
+        # 包5 P1-5：售前交接投影（无 project_id ⇒ 空壳）
+        "presales_handover": {
+            "intake": None,
+            "accepted_facts": [],
+            "accepted_requirements": [],
+            "pending_review_count": 0,
+        },
     }
 
 

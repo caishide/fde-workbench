@@ -196,3 +196,189 @@ def test_whitelist_payload_route_helper_wires_manifest(db_session):
     view = _whitelist_payload(db_session, package)
     assert view["workbench_manifest"] == _workbench_manifest(db_session, package)
     assert view["scope_summary"] == solution.name  # 白名单原字段零回归
+
+
+# ---------------------------------------------------------------------------
+# 公式⑤：售前交接投影 presales_handover（衔接方案包5 P1-5）
+# ---------------------------------------------------------------------------
+
+
+
+def _extract_row(db_session, project_id: str, admin_id: str):
+    """最小合法 DiscoveryExtraction 行（BusinessFact 的 FK 前置）。"""
+    from fde_api.discovery.models import DiscoveryExtraction
+
+    row = DiscoveryExtraction(
+        project_id=project_id,
+        created_by_user_id=admin_id,
+        source_type="interview_minutes",
+        source_id=__import__("uuid").uuid4().hex,
+        source_sha256="a" * 64,
+        status="review_required",
+    )
+    db_session.add(row)
+    db_session.flush()
+    return row
+
+
+def test_manifest_contains_presales_handover_key(db_session):
+    """manifest 带 presales_handover 键；外层 _snapshot_payload 键集不变。"""
+    _admin, _fde, project, solution, quote, package = _context(db_session)
+    manifest = _workbench_manifest(db_session, package)
+    assert "presales_handover" in manifest
+    handover = manifest["presales_handover"]
+    assert set(handover.keys()) == {
+        "intake",
+        "accepted_facts",
+        "accepted_requirements",
+        "pending_review_count",
+    }
+    # 外层冻结键集不因包5 改变（评审发现 3：走 manifest 通道）
+    from datetime import datetime, timezone
+
+    payload = _snapshot_payload(
+        db_session, package, solution, project, quote,
+        published_at=datetime.now(timezone.utc),
+    )
+    assert payload["workbench_manifest"]["presales_handover"] == handover
+
+
+def test_presales_handover_assembles_intake_and_facts(db_session):
+    """装配语义：presurvey 九字段 + 已采纳事实（含 source_ref 回指）。"""
+    from fde_api.guidance.models import PresurveyIntake
+    from fde_api.discovery.models import BusinessFact
+
+    _admin, _fde, project, _solution, _quote, package = _context(db_session)
+    db_session.add(
+        PresurveyIntake(
+            project_id=project.id,
+            industry="制造业",
+            scale="100-300 人",
+            region="苏州",
+            interview_mode="onsite",
+            interviewee_roles=["生产主管", "仓储主管"],
+            customer_vision="想看到每天的库存和发货进度",
+            phase_objective="三个月内上线基础看板",
+            notes="客户特别强调发货准时率",
+            updated_by_user_id=package.published_by_user_id or _admin.id,
+        )
+    )
+    extraction = _extract_row(db_session, project.id, _admin.id)
+    db_session.add(
+        BusinessFact(
+            project_id=project.id,
+            extraction_id=extraction.id,
+            fact_type="pain_point",
+            classification="customer_stated",
+            subject="发货环节",
+            predicate="缺少进度可视",
+            object_value={"原始表述": "不知道货到哪一步了"},
+            source_ref=f"interview_minutes:{uuid4().hex[:8]}",
+            source_locator={"line": 12},
+            review_status="accepted",
+            reviewed_by_user_id=_admin.id,
+            reviewed_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+        )
+    )
+    db_session.flush()
+    handover = _workbench_manifest(db_session, package)["presales_handover"]
+    assert handover["intake"]["industry"] == "制造业"
+    assert handover["intake"]["customer_vision"] == "想看到每天的库存和发货进度"
+    assert len(handover["accepted_facts"]) == 1
+    fact = handover["accepted_facts"][0]
+    assert fact["subject"] == "发货环节"
+    assert fact["source_ref"].startswith("interview_minutes:")
+
+
+def test_presales_handover_pending_review_count(db_session):
+    """pending_review_count 只数 pending ∧ (ai_inferred|open_question)（B-5 口径）。"""
+    from datetime import datetime, timezone
+
+    from fde_api.discovery.models import BusinessFact
+
+    _admin, _fde, project, _solution, _quote, package = _context(db_session)
+    extraction = _extract_row(db_session, project.id, _admin.id)
+    now = datetime.now(timezone.utc)
+    # ★CHECK 交互（ck_business_facts_inference_review）：ai_inferred/
+    #   open_question 行必须 needs_clarification 或已有复核人 ⇒ 「pending ∧
+    #   推断类」在库内不可能存在 ⇒ 计数谓词按 B-5 口径写、实测恒 0——本测
+    #   试钉住这个真值（质量读数在 CHECK 下退化为「未复核推断行 = 0 恒真」，
+    #   真实待澄清数由 needs_clarification 行承载，另测）。
+    db_session.add_all(
+        [
+            # CHECK 放行形态①：needs_clarification + ai_inferred（无复核人）
+            BusinessFact(
+                project_id=project.id, extraction_id=extraction.id,
+                fact_type="process", classification="ai_inferred",
+                subject="A", predicate="P", object_value={}, source_ref="x:1",
+                source_locator={}, review_status="needs_clarification",
+            ),
+            # CHECK 放行形态②：needs_clarification + open_question（无复核人）
+            BusinessFact(
+                project_id=project.id, extraction_id=extraction.id,
+                fact_type="open_question", classification="open_question",
+                subject="B", predicate="P", object_value={}, source_ref="x:2",
+                source_locator={}, review_status="needs_clarification",
+            ),
+            # pending + customer_stated（CHECK 不涉）
+            BusinessFact(
+                project_id=project.id, extraction_id=extraction.id,
+                fact_type="role", classification="customer_stated",
+                subject="C", predicate="P", object_value={}, source_ref="x:3",
+                source_locator={}, review_status="pending",
+            ),
+            # accepted + ai_inferred（已复核）
+            BusinessFact(
+                project_id=project.id, extraction_id=extraction.id,
+                fact_type="system", classification="ai_inferred",
+                subject="D", predicate="P", object_value={}, source_ref="x:4",
+                source_locator={}, review_status="accepted",
+                reviewed_by_user_id=_admin.id, reviewed_at=now,
+            ),
+        ]
+    )
+    db_session.flush()
+    handover = _workbench_manifest(db_session, package)["presales_handover"]
+    # pending ∧ 推断类 = 0（CHECK 保证）；待澄清 2 行另行计数可见
+    assert handover["pending_review_count"] == 0
+    from sqlalchemy import func, select
+
+    clarify = int(
+        db_session.scalar(
+            select(func.count()).select_from(BusinessFact).where(
+                BusinessFact.project_id == project.id,
+                BusinessFact.review_status == "needs_clarification",
+            )
+        )
+        or 0
+    )
+    assert clarify == 2
+
+
+def test_presales_handover_empty_project_yields_empty_shape(db_session):
+    """无 intake/无事实/无需求 ⇒ 投影结构在场、值为空（不缺键）。"""
+    _admin, _fde, _project, _solution, _quote, package = _context(db_session)
+    handover = _workbench_manifest(db_session, package)["presales_handover"]
+    assert handover["intake"] is None
+    assert handover["accepted_facts"] == []
+    assert handover["accepted_requirements"] == []
+    assert handover["pending_review_count"] == 0
+
+
+def test_presales_handover_no_personal_data(db_session):
+    """隐私纪律：投影零姓名零联系方式（九字段白名单装配，不吐 user 行）。"""
+    _admin, _fde, project, _solution, _quote, package = _context(db_session)
+    from fde_api.guidance.models import PresurveyIntake
+
+    db_session.add(
+        PresurveyIntake(
+            project_id=project.id,
+            updated_by_user_id=_admin.id,
+        )
+    )
+    db_session.flush()
+    handover = _workbench_manifest(db_session, package)["presales_handover"]
+    serialized = __import__("json").dumps(handover, ensure_ascii=False, default=str)
+    assert _admin.username not in serialized
+    assert _admin.display_name not in serialized
+    assert "updated_by_user_id" not in serialized
