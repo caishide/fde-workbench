@@ -1275,3 +1275,96 @@ def test_resolve_dispute_rule_not_configured_blocked(admin_client, authorized_cl
     # 非 disputed 先撞状态闸（409 invalid_opportunity_state）；
     # 状态闸先于规则闸（代码序：状态 → 规则 → 材料）
     assert resp.status_code == 409
+
+
+# ---------------------------------------------------------------------------
+# 包6（衔接方案修订 3 漏洞修复）：保护期两条线都保护
+# ---------------------------------------------------------------------------
+
+
+def _create_dispatch_project(
+    admin_client, leader_client, db_session, enterprise_code: str = ENTERPRISE_CODE
+):
+    """企业**派单线立项**（business_line=FDE_DISPATCH）——保护期扩展的目标面。"""
+    from fde_api.workbench.seed import seed_workbench
+
+    seed_workbench(db_session)
+    db_session.commit()
+    return admin_client.post(
+        "/api/v1/projects",
+        json={
+            "name": "派单线立项项目",
+            "enterprise_code": enterprise_code,
+            "business_line": "FDE_DISPATCH",
+            "planned_start_date": "2026-11-01",
+            "leader_user_id": leader_client.user.id,
+            "creation_source": "manual",
+            "module_keys": ["pre_diagnosis"],
+            "project_snapshot": {
+                "industry_name": "通用",
+                "description": "派单线立项",
+                "modules": [
+                    {
+                        "module_key": "pre_diagnosis",
+                        "name": "预诊断",
+                        "description": "确认范围",
+                        "tasks": [
+                            {
+                                "task_key": "manual_scope",
+                                "name": "确认项目范围",
+                                "description": "整理输入和验收口径",
+                                "duration_days": 2,
+                            }
+                        ],
+                    }
+                ],
+            },
+        },
+    )
+
+
+def _active_protection_context(admin_client, authorized_client_factory):
+    """配保护期规则并给报备商机设 active 保护期（复用最短链）。"""
+    founder_client = authorized_client_factory("fde_engineer")
+    founder_id = _layer_as_r2(admin_client, founder_client)
+    opportunity_id = _report(founder_client)["id"]
+    _enterprise_confirm(admin_client, opportunity_id)
+    _confirm_attribution(admin_client, opportunity_id, founder_id)
+    _configure_rule(admin_client, "protection_period_days", 30)
+    admin_client.post(
+        _admin_opp_url(opportunity_id, "protection"), json={"confirm_password": _pwd()}
+    )
+    return founder_client, opportunity_id
+
+
+def test_active_protection_blocks_dispatch_project_creation(
+    admin_client, leader_client, authorized_client_factory, db_session
+) -> None:
+    """保护期内派单线立项同样封堵（修订 3：两条线都保护，2026-12-12 拍板）。"""
+    _active_protection_context(admin_client, authorized_client_factory)
+    blocked = _create_dispatch_project(admin_client, leader_client, db_session)
+    assert blocked.status_code == 422, blocked.get_data(as_text=True)
+    assert blocked.json["error"]["code"] == "opportunity_protection_active"
+
+
+def test_expired_protection_allows_dispatch_project_creation(
+    admin_client, leader_client, authorized_client_factory, db_session
+) -> None:
+    """保护期过期后派单线立项放行（保护期有界，不永久锁）。"""
+    founder_client, opportunity_id = _active_protection_context(
+        admin_client, authorized_client_factory
+    )
+    # 把保护期窗口拨到已过期（起 40 天前 → 止 10 天前）
+    from sqlalchemy import update
+
+    db_session.execute(
+        update(CommercialOpportunity)
+        .where(CommercialOpportunity.id == opportunity_id)
+        .values(
+            protection_started_at=datetime.now(timezone.utc) - timedelta(days=40),
+            protection_expires_at=datetime.now(timezone.utc) - timedelta(days=10),
+        )
+    )
+    db_session.commit()
+    allowed = _create_dispatch_project(admin_client, leader_client, db_session)
+    assert allowed.status_code == 201, allowed.get_data(as_text=True)

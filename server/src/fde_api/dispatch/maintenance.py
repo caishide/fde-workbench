@@ -87,7 +87,7 @@ def select_admin():
 
     from sqlalchemy import select as _select
 
-    return _select(User).where(User.role == "admin").limit(1)
+    return _select(User).where(User.role == "admin").limit(1)  # platform-identity:allow 系统留痕actor查询，非权限判定
 
 
 def session_get_any_package(session: Session):

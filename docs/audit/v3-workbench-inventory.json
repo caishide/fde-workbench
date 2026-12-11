@@ -1,10 +1,10 @@
 {
- "route_count": 589,
+ "route_count": 592,
  "blueprint_count": 60,
- "table_count": 175,
- "revision_count": 110,
+ "table_count": 176,
+ "revision_count": 111,
  "heads": [
-  "e6d4a8c2b7f1"
+  "b9f2e6a4c8d1"
  ],
  "roots": [
   "ebb003a5c3a8"
@@ -1020,6 +1020,14 @@
    "add_column_tables": [
     "gates"
    ]
+  },
+  "b9f2e6a4c8d1": {
+   "file": "b9f2e6a4c8d1_platform_sla_entries.py",
+   "down_revision": "e6d4a8c2b7f1",
+   "create_tables": [
+    "platform_sla_entries"
+   ],
+   "add_column_tables": []
   }
  }
 }

@@ -167,14 +167,17 @@ def ensure_enterprise_channel(
 ) -> None:
     """H2 池内企业直签封堵：直签线 × 池内企业 → 422（复购走池）。
 
-    派单线放行——同企业复购走池正是判据口径（§3.3）。
+    派单线放行池内判定——同企业复购走池正是判据口径（§3.3）。
 
-    另附 G4 商机保护期判定（报备保护期内直签封堵，ADR-009 §2.4）——该判定
-    **先于**池内判定：它在**成交前**的报备窗口生效，池内判定在成交后生效，
-    两者互补不重叠。
+    G4 商机保护期判定（衔接方案包6 拍板「两条线都保护」，2026-12-12）：
+    报备保护期内**两条线都封堵**——直签立项封堵（原语义）＋ **派单线立项
+    封堵**（修订 3 漏洞修复：原实现只对直签线生效，创业者报备后企业仍可
+    另走派单线成交，30 天保护期拦不住）。派单线的正常撮合成交不受影响
+    （保护期只拦**新立项**动作，接单/撮合/建包在既有项目上继续）。
+
+    判定时序：保护期判定**先于**池内判定——它在**成交前**的报备窗口生效，
+    池内判定在成交后生效，两者互补不重叠。
     """
-    if business_line != DIRECT_LINE:
-        return
     protection = _opportunity_protection_guard(session, enterprise_code)
     if protection is not None:
         _audit_block(
@@ -188,6 +191,8 @@ def ensure_enterprise_channel(
             },
         )
         raise protection
+    if business_line != DIRECT_LINE:
+        return
     if not enterprise_in_pool(session, enterprise_code):
         return
     _audit_block(

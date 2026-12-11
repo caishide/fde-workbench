@@ -37,6 +37,7 @@ from fde_api.discovery import models as discovery_models  # noqa: F401  (V3.1 P0
 from fde_api.plans import models as plans_models  # noqa: F401  (V3.1 P0-3)
 from fde_api.quality import models as quality_models  # noqa: F401  (V3.1 P1-2)
 from fde_api.commercial import models as commercial_models  # noqa: F401  (商业化 G1)
+from fde_api.commercial import sla_ledger as commercial_sla_models  # noqa: F401  (包6 P1-7 SLA 台账)
 from fde_api.diagnostics import models as diagnostics_models  # noqa: F401  (获客诊断 T-10a)
 from fde_api.leads import models as lead_models  # noqa: F401  (漏斗-3 P1 线索受理层)
 from fde_api.orgs import models as org_models  # noqa: F401  (多客户 M1)

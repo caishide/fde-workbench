@@ -832,3 +832,92 @@ def record_advisor_note_route(subject_key: str, choice_id: str):
             request_id=payload.get("request_id"),
         )
         return jsonify({"data": data, "error": None})
+
+
+# ---------------------------------------------------------------------------
+# SLA 台账（衔接方案包6 P1-7：分层 SLA ＋ 运营升级台账；admin 记录面）
+# ---------------------------------------------------------------------------
+
+
+@admin_commercial_blueprint.get("/sla-entries")
+@require_auth
+def list_sla_entries_route():
+    """SLA 台账读面（admin）：?status=overdue 只看超时未完成（读时现算）。"""
+    _require_platform_operator_read()
+    from fde_api.commercial.sla_ledger import (
+        list_overdue_entries,
+        serialize_sla_entry,
+    )
+
+    with db.session() as session:
+        if request.args.get("status") == "overdue":
+            rows = list_overdue_entries(session)
+        else:
+            from sqlalchemy import select
+
+            from fde_api.commercial.sla_ledger import PlatformSlaEntry
+
+            rows = list(session.scalars(select(PlatformSlaEntry).order_by(PlatformSlaEntry.due_at)))
+        return jsonify({"data": {"items": [serialize_sla_entry(row) for row in rows]}, "error": None})
+
+
+@admin_commercial_blueprint.post("/sla-entries/<entry_id>/complete")
+@require_auth
+def complete_sla_entry_route(entry_id: str):
+    """SLA 台账人工完成/升级处置（admin；escalated=true 落升级留痕）。"""
+    from fde_api.commercial.sla_ledger import complete_sla_entry, serialize_sla_entry
+
+    payload = _json_payload()
+    with db.session() as session, session.begin():
+        try:
+            entry = complete_sla_entry(
+                session,
+                actor=g.current_user,
+                entry_id=entry_id,
+                escalated=bool(payload.get("escalated")),
+                note=payload.get("note") if isinstance(payload.get("note"), str) else None,
+            )
+        except LookupError:
+            return jsonify({"error": {"code": "sla_entry_not_found", "message": "台账行不存在。"}}), 404
+        except ValueError as error:
+            return jsonify({"error": {"code": "sla_entry_not_open", "message": str(error)}}), 409
+        except PermissionError:
+            return jsonify({"error": {"code": "sla_forbidden", "message": "只有 admin 可操作 SLA 台账。"}}), 403
+        return jsonify({"data": serialize_sla_entry(entry), "error": None})
+
+
+@admin_commercial_blueprint.post("/sla-entries")
+@require_auth
+def open_sla_entry_route():
+    """开 SLA 台账行（admin；动作发生时顺手记账，不阻断业务）。"""
+    from fde_api.auth.models import User
+    from fde_api.commercial.sla_ledger import open_sla_entry, serialize_sla_entry
+
+    payload = _json_payload()
+    action = payload.get("action")
+    subject_id = payload.get("subject_id")
+    owner_user_id = payload.get("owner_user_id")
+    if not isinstance(action, str) or not action:
+        return jsonify({"error": {"code": "invalid_request", "message": "action 必填。"}}), 400
+    if not isinstance(subject_id, str) or not subject_id:
+        return jsonify({"error": {"code": "invalid_request", "message": "subject_id 必填。"}}), 400
+    if not isinstance(owner_user_id, str) or not owner_user_id:
+        return jsonify({"error": {"code": "invalid_request", "message": "owner_user_id 必填。"}}), 400
+    with db.session() as session, session.begin():
+        owner = session.get(User, owner_user_id)
+        if owner is None:
+            return jsonify({"error": {"code": "owner_not_found", "message": "责任人不存在。"}}), 404
+        try:
+            entry = open_sla_entry(
+                session,
+                actor=g.current_user,
+                action=action,
+                subject_id=subject_id,
+                owner=owner,
+                note=payload.get("note") if isinstance(payload.get("note"), str) else None,
+            )
+        except ValueError as error:
+            return jsonify({"error": {"code": "unknown_sla_action", "message": str(error)}}), 400
+        except PermissionError:
+            return jsonify({"error": {"code": "sla_forbidden", "message": "只有 admin 可操作 SLA 台账。"}}), 403
+        return jsonify({"data": serialize_sla_entry(entry), "error": None}), 201

@@ -32,7 +32,7 @@ def declare_agent_assisted(
         raise DispatchServiceError("package_not_found", "交付包不存在。", 404)
     # 接单人显式声明（D2 裁决三：责任主体永远是人——声明权在接单人手中，
     # 平台侧 admin 保留管理通道）；其他人一律 403
-    if actor.role != "admin" and actor.id not in {
+    if actor.role != "admin" and actor.id not in {  # platform-identity:allow 声明权（接单人本人∨admin管理通道），非平台侧判定
         package.accepted_user_id,
         package.seat_delivery,
     }:

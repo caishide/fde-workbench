@@ -149,11 +149,11 @@ def claim_package(
     评估窗收集期裁决（3–5s）随 P1-2 撮合核心落位——本入口只登记候选（留注⑩）。"""
     # 抢单主体＝交付者（fde_engineer，供给池授予）或平台侧操作员（审计
     # P0-1：企业 project_lead 不再凭角色名视为平台侧）。"""
-    if actor.role != "fde_engineer" and not is_dispatch_platform_operator(actor):
+    if actor.role != "fde_engineer" and not is_dispatch_platform_operator(actor):  # platform-identity:allow claim主体=交付者∨平台侧（右支走权威谓词）
         raise DispatchServiceError("forbidden", "当前角色不能抢单。", 403)
     # 衔接方案 §11.12（1A 拍板）：provisional 预备入池者只可人工指派，
     # **不可抢单**（claim 是自动撮合入口；预备期交付者须平台 assign）。
-    if actor.role == "fde_engineer":
+    if actor.role == "fde_engineer":  # platform-identity:allow provisional排除闸（交付者身份细分），非平台侧判定
         from fde_api.dispatch.admission_service import is_provisional_deliverer
 
         if is_provisional_deliverer(session, actor.id):
@@ -351,7 +351,7 @@ def decline_offer(
     本函数永不因配额拒绝拒单）。"""
     offer = _load_offer(session, offer_id)
     _check_version(offer, expected_version)
-    if actor.id != offer.candidate_user_id and actor.role not in ("admin",):
+    if actor.id != offer.candidate_user_id and actor.role not in ("admin",):  # platform-identity:allow 拒单权（本人∨admin），非平台侧判定
         raise DispatchServiceError("forbidden", "只有候选人本人可拒单。", 403)
     if offer.status != "offered":
         raise DispatchServiceError(
@@ -574,7 +574,7 @@ def expire_stale_offers(session: Session, *, now: datetime | None = None) -> int
 
 def actor_system(session: Session) -> User:
     """超时释放的留痕 actor：取一个 admin（系统动作挂平台侧留痕）。"""
-    admin = session.scalar(select(User).where(User.role == "admin").limit(1))
+    admin = session.scalar(select(User).where(User.role == "admin").limit(1))  # platform-identity:allow 系统留痕actor查询，非权限判定
     if admin is None:
         raise DispatchServiceError("no_admin_user", "系统内无 admin，无法留痕。", 500)
     return admin

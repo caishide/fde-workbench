@@ -247,25 +247,55 @@ def test_profiles_listing_allowed_for_admin(client, settings, db_session):
 
 
 def test_dispatch_domain_has_no_raw_platform_role_checks():
+    """派单域平台侧判定单一权威静态钉（审计 P0-1；包6 补强，2026-12-12）。
+
+    检测范围三面扩大（拍板「补强静态钉」：使「新增裸判定即红」真正成立）：
+
+    ① **角色常量字面量**——不只旧三个 marker，扩到 admin/project_lead/
+    fde_engineer 与 `"role"` 属性比较的全部常见写法（==、!=、in、not in）；
+    ② **集合比较形态**——``role in {..}``/``role in (..)``/``role in [..]``
+    集合与元组字面量；
+    ③ **文件覆盖面**——``dispatch/*.py`` 递归（含子目录），白名单只有
+    判定权威本体 ``access.py`` 与纯数据模型 ``models.py``（后者无角色
+    判定，此白名单防止模型默认值误报）。
+
+    白名单豁免以注释标记 ``# platform-identity:allow`` 逐行声明（新增
+    合法判定须显式声明留痕，禁止静默扩白名单）。
+    """
     import pathlib
+    import re
 
     dispatch_dir = (
         pathlib.Path(__file__).parent.parent / "src" / "fde_api" / "dispatch"
     )
     offenders: list[str] = []
-    for path in sorted(dispatch_dir.glob("*.py")):
-        if path.name == "access.py":
-            continue  # 判定单一权威本体
+    # ① 角色字面量裸比较（==/!= 与 in/not in，含集合/元组/列表字面量）
+    raw_role_pattern = re.compile(
+        r"\.role\s*(==|!=)\s*[\"\'](admin|project_lead|fde_engineer)[\"\']"
+        r"|\bin\s*[\(\{\[][\"\'](?:admin|project_lead|fde_engineer)"
+        r"|not\s+in\s+[\(\{\[][\"\'](?:admin|project_lead|fde_engineer)"
+    )
+    for path in sorted(dispatch_dir.rglob("*.py")):
+        if path.name in ("access.py", "models.py"):
+            continue  # 判定权威本体 / 纯数据模型
         text = path.read_text(encoding="utf-8")
-        for marker in (
-            'not in ("admin", "project_lead")',
-            'not in ("admin", "fde_engineer", "project_lead")',
-            "_PLATFORM_ROLES",
-        ):
-            if marker in text:
-                offenders.append(f"{path.name}: {marker}")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if "platform-identity:allow" in line:
+                continue  # 显式声明豁免（逐行留痕）
+            for marker in (
+                'not in ("admin", "project_lead")',
+                'not in ("admin", "fde_engineer", "project_lead")',
+                "_PLATFORM_ROLES",
+            ):
+                if marker in line:
+                    offenders.append(f"{path.name}:{lineno}: {marker}")
+            if raw_role_pattern.search(line):
+                offenders.append(
+                    f"{path.name}:{lineno}: raw role literal compare"
+                )
     assert not offenders, (
         "派单域平台侧判定只许经 access.is_dispatch_platform_operator"
-        "（角色 ∧ 平台身份，审计 P0-1）；以下文件仍裸判角色名：\n"
+        "（角色 ∧ 平台身份，审计 P0-1）；以下位置仍裸判角色名"
+        "（豁免须加 # platform-identity:allow 注释显式声明）：\n"
         + "\n".join(offenders)
     )

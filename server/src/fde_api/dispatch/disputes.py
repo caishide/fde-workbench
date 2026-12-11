@@ -201,7 +201,7 @@ def run_l0_reconciliation(session: Session, *, now: datetime | None = None) -> d
             )
     if created:
         session.flush()
-        system_actor = session.scalar(select(User).where(User.role == "admin").limit(1))
+        system_actor = session.scalar(select(User).where(User.role == "admin").limit(1))  # platform-identity:allow 系统留痕actor查询，非权限判定
         if system_actor is not None:
             target = session.get(DeliveryPackage, diffs[0]["package_id"])
             if target is not None:
