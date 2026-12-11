@@ -87,9 +87,12 @@ def main() -> int:
     args = parser.parse_args()
 
     returncode, output = run_mypy()
-    if returncode == 127:
-        return 127
     current = collect(output)
+    # Exit 1 also covers interpreter failures (e.g. missing mypy), not just type errors.
+    if returncode not in (0, 1) or (returncode == 1 and not current):
+        print(f"FAIL: mypy did not produce a usable result (exit {returncode}).", file=sys.stderr)
+        print(output.rstrip(), file=sys.stderr)
+        return 2
     baseline = read_baseline()
 
     if args.update:
