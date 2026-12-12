@@ -231,3 +231,68 @@ def test_convert_requires_admin(db_session):
             confirm_password=INITIAL_PASSWORD,
         )
     assert exc.value.code == "forbidden"
+
+
+def test_member_failure_before_phase2_keeps_retry_path_open(db_session, app):
+    """②前成员失败 ⇒ 商机仍 attribution_confirmed（主路由可重试收敛）。
+
+    钉 2026-12-12 复盘改法：viewer 成员加入已挪到②大事务之前——该步失败
+    不会把商机锁进 presales，重试 convert 全链即可收敛（成员幂等）。
+    """
+    from unittest.mock import patch
+
+    from fde_api.commercial import conversion_service
+    from fde_api.commercial.conversion_service import convert_opportunity_to_project
+    from fde_api.projects.service import ProjectServiceError
+
+    from fde_api.workbench.seed import seed_workbench
+
+    seed_workbench(db_session)
+    admin = _make_user(db_session)
+    owner = _make_user(db_session, role="viewer")
+    opp = _confirmed_opportunity(db_session, owner=owner, admin=admin)
+
+    from fde_api.extensions import db
+
+    with app.app_context():
+        # 模拟成员加入失败（projects 原语抛错——如 expected_version 过期）
+        with patch.object(
+            conversion_service,
+            "add_presales_viewer_member",
+            side_effect=ProjectServiceError(
+                "project_version_conflict", "版本冲突", 409
+            ),
+        ):
+            try:
+                convert_opportunity_to_project(
+                    actor=admin,
+                    opportunity_id=opp.id,
+                    confirm_password=INITIAL_PASSWORD,
+                )
+            except (
+                conversion_service.ConversionServiceError,
+                ProjectServiceError,
+            ):
+                pass
+            else:
+                raise AssertionError("成员失败应向上传播")
+
+        # 商机不得被锁进 presales（重试路径必须在位）
+        db_session.expire_all()
+        fresh = db_session.get(
+            __import__(
+                "fde_api.commercial.models", fromlist=["CommercialOpportunity"]
+            ).CommercialOpportunity,
+            opp.id,
+        )
+        assert fresh.status == "attribution_confirmed"
+        assert fresh.presales_owner_user_id is None
+
+        # 重试收敛：真实成员原语恢复后整链成功
+        data = convert_opportunity_to_project(
+            actor=admin, opportunity_id=opp.id, confirm_password=INITIAL_PASSWORD
+        )
+        assert data["opportunity"]["status"] == "presales"
+        # add_project_member 返回序列化成员行（无 changed 键）——钉成员在位即可
+        assert data["member"]["user_id"] == owner.id
+        assert data["member"]["role"] == "viewer"

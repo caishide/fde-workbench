@@ -255,9 +255,17 @@ def convert_opportunity_to_project(
     created = create_project(actor=actor, input=input)
     project_id = created["id"]
 
-    # ② 同事务：售前责任人落库（assign_presales 同语义）+ 调研对象 + viewer 成员
-    #    + 录入卡初稿 + 商机回写指针——项目事务已提交，本段自开第二事务；
+    # ② 售前责任人/调研对象/录入卡/商机回写——本段自开第二事务；
     #    失败时商机仍 attribution_confirmed（可重跑，项目留孤树由 ops 清理）。
+    # ★成员加入前置于②（2026-12-12 复盘修）：原顺序在②提交后才加 viewer，
+    #   该步失败 ⇒ 商机已锁 presales、重试被②前置闸 409 挡死、归属人又
+    #   看不见项目——不可恢复窗口。挪前后：①/②失败均可经主路由重试收敛
+    #   （成员加入幂等）；唯一残余场景是②提交后进程崩溃（耐久态全对，
+    #   缺成员行时独立调用 add_presales_viewer_member 即可补）。
+    member_result = add_presales_viewer_member(
+        actor=actor, project_id=project_id, user_id=owner.id
+    )
+
     from fde_api.extensions import db
 
     session2 = db.session()
@@ -357,9 +365,6 @@ def convert_opportunity_to_project(
                 "subject_id": subject.id,
                 "changed": True,
             }
-        member_result = add_presales_viewer_member(
-            actor=actor, project_id=project_id, user_id=owner.id
-        )
         payload["member"] = member_result
         return payload
     finally:
