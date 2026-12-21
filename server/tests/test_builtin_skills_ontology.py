@@ -151,6 +151,42 @@ def test_ontology_skill_v12_check_name_repair_and_compound_negative_pins() -> No
     assert len(text) > len(_ONTOLOGY_V1_1[4])
 
 
+def test_ontology_skill_v13_retest_triage_pins() -> None:
+    """2026-12-21 B1 同档复测（v1.2 42 例 21/42=50.0%）失败面修订：v1.3 文本钉——
+    ① 首轮即完整（禁骨架候选先行，每轮候选都进证据面核查）；
+    ② evidence_quote 逐字口径加严（整句/整行/整表格行原样复制，禁拼接/改写/
+       去 markdown 标记，提交前全文搜索式自检）；
+    ③ property_definitions entity_key 不带对象前缀（隶属由 object_type_id 表达）；
+    ④ payload_schema 多键修正只删被点名键，保留证据七键；action/logic 载荷闭集；
+    ⑤ 预检非 pass 不得收尾；材料含冲突时首轮按字面提交让预检暴露真实 violations；
+    ⑥ 歧义须写「待人工决策」而非「已通过、可停待审」；工具调用走结构化通道；
+    ⑦ v1.2 基座保留（v1.1 计数 3、v1.2 标记 2 不丢）。"""
+    text = _instructions()
+    assert "首轮即完整（v1.3）" in text
+    assert "骨架候选" in text
+    assert "evidence_quote 逐字口径（v1.3）" in text
+    for marker in ("原样复制", "不得改写", "拼接", "markdown", "全文搜索式自检"):
+        assert marker in text, f"逐字口径缺 {marker!r}"
+    assert "属性 entity_key 命名（v1.3）" in text
+    assert "不带对象前缀" in text and "object_type_id" in text
+    assert "payload_schema 多键修正（v1.3）" in text
+    assert "Extra inputs are not permitted" in text
+    for marker in ("action_definitions", "logic_definitions", "证据七键", "unresolved_questions"):
+        assert marker in text, f"载荷闭集缺 {marker!r}"
+    assert "预检非 pass 不得收尾（v1.3）" in text
+    assert "按材料字面原样建候选" in text
+    assert "歧义与待人工（v1.3）" in text
+    assert "待人工决策" in text
+    assert "<tool_call>" in text
+    # v1.2 基座保留 + v1.2 指纹存档（供 v1.2 库种子升级），且是 v1.3 文本前缀
+    assert text.count("（v1.1）") == 3
+    assert text.count("（v1.2）") == 2
+    from fde_api.control.builtin_skills import _ONTOLOGY_V1_2
+    assert _ONTOLOGY_V1_2[0] == SKILL_KEY
+    assert _ONTOLOGY_V1_2[4] == text[: len(_ONTOLOGY_V1_2[4])]
+    assert len(text) > len(_ONTOLOGY_V1_2[4])
+
+
 def test_ontology_skill_seeded_published_and_visible_by_level(db_session):
     """种子落库 + 分档可见性：manager 档（含 ontology.read）可见，viewer 档不可见
     （mcp_gateway._skills 按 required_capabilities ⊆ allowed 过滤的全真链）。"""
