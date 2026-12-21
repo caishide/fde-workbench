@@ -46,6 +46,10 @@ def serialize_run(
         "created_at": _iso(run.created_at),
         # §9.3 五元组快照（D27：发起时冻结，写后不可变；None=未使用本体面）
         "ontology_snapshot_json": run.ontology_snapshot_json,
+        # Harness P-H1（2026-12-21 OWNER 拍板 Q1=A/Q3=P-H1+P-H4）：计划摘要——
+        # run 钉住的 definition 版本快照即「不可被模型自改的计划」：定义改版=新版本，
+        # 既有 run 的计划摘要不随之变化；步骤按拓扑序，含类型/依赖/当前状态。
+        "plan": _serialize_plan(run, nodes),
         "nodes": [_serialize_node(node) for node in nodes],
     }
     # B#5 挂起时长统计进 run 详情：waiting_approval 的挂起秒数（锚=
@@ -73,10 +77,37 @@ def _serialize_node(node: WorkflowNodeRun) -> dict[str, Any]:
     }
 
 
+def _serialize_plan(
+    run: WorkflowRun, nodes: Sequence[WorkflowNodeRun]
+) -> dict[str, Any]:
+    """Harness P-H1 计划摘要：run 已钉住的计划快照（步骤 key / 类型 / 依赖 / 状态）。
+
+    计划的唯一来源是 run 绑定的 ``(definition_id, definition_version)`` 版本快照；
+    改计划=发布新定义版本（新 run 用新版本），既有 run 的摘要不随定义更新而变。
+    ``nodes`` 由调用方按拓扑序传入（详情=ordered_nodes；无节点上下文时为空）。
+    """
+    steps = [
+        {
+            "node_key": node.node_key,
+            "node_type": node.node_type,
+            "depends_on": list(node.depends_on or []),
+            "status": node.status,
+        }
+        for node in nodes
+    ]
+    return {
+        "definition_id": run.definition_id,
+        "definition_version": run.definition_version,
+        "step_count": len(steps),
+        "steps": steps,
+    }
+
+
 def serialize_run_summary(run: WorkflowRun) -> dict[str, Any]:
-    """run 列表行：serialize_run 去 nodes——列表瘦身，节点树随详情按需取。"""
+    """run 列表行：serialize_run 去 nodes/plan——列表瘦身，节点树随详情按需取。"""
     data = serialize_run(run, ())
     data.pop("nodes")
+    data.pop("plan")
     return data
 
 
