@@ -15,6 +15,7 @@
 - **B1 模型档升级复测决策卡/操作卡（2026-12-21）**：`docs/implementation/B1-模型档升级复测操作卡-2026-12-21.md`——基准 35/60=58.3%（Wilson [45.7%,69.9%]）、12-12 两轮定向复测与公开采样归因、60 用例面板实测条件、三档候选与推荐 A（同档对照）；待 OWNER 拍板 Q1–Q3；未跑模型、零代码。计划文档 B1 状态更新＋§八阻塞登记追加。
 - **Harness 方案 A 第一批（B2 P-H1＋P-H4，2026-12-21 OWNER 拍板）**：`serialize_run` 新增 `plan` 摘要（版本＋拓扑序步骤 key/类型/依赖/状态，列表行瘦身去 plan）；新增契约测试 `server/tests/test_harness_plan_and_resume_contract.py`（8 例：计划摘要/版本钉住/resume 仅 failed/不重规划/已完成节点复用/hops 熔断）；零迁移、零新表新列；P-H2/P-H3 与档 2 续跑留待后续。
 - **B1 同档对照复测（qwen3:14b＋Skill v1.2，2026-12-21 OWNER 拍板 A 档）**：dev+acceptance 42 例实跑 **21/42=50.0%**（dev 8/18、acceptance 13/24；Wilson [35.5%,64.5%]）仍 <80%；记录 `docs/audit/AF1同档对照复测记录-qwen3-14b-skillv1.2-2026-12-21.md`（只测量不改裁决；未改门禁/300s 预算/终评 35/60 口径；hidden 18 未开）；计划文档加第五轮记录。
+- **本体候选技能 v1.3（2026-12-21，依据 B1 同档复测 42 例失败面修订）**：`ontology-candidate-engineering` 追加 v1.3 修订段——首轮即完整（禁骨架候选先行，每轮候选都进证据面核查）；evidence_quote 逐字口径加严（整句/整行/整表格行原样复制，禁拼接改写与去 markdown 标记，提交前全文搜索式自检）；property_definitions `entity_key` 不带对象前缀；payload_schema 多键修正只删被点名键并保留证据七键（action/logic 载荷闭集）；预检非 pass 不得收尾、材料含冲突时首轮按字面提交让预检暴露真实 violations；歧义须写「待人工决策」、工具调用走结构化通道。v1.2 全文存档 `_ONTOLOGY_V1_2`（升级链同时认 v1.0/v1.1/v1.2），manifest 1.3.0。
 
 ## [未发布] — 便携版 r66 打包轮：三源版本串 bump 至 r66＋并入 #647 角色首屏／#648 留资扁平载荷热修（2026-12-12）
 
