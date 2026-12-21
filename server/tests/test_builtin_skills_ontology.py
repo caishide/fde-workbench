@@ -115,6 +115,42 @@ def test_ontology_skill_v11_improvement_pins() -> None:
     assert text.count("（v1.1）") == 3
 
 
+def test_ontology_skill_v12_check_name_repair_and_compound_negative_pins() -> None:
+    """2026-12-21 对标评估 §4.1/§6.4：v1.2 文本钉——
+    ① violations 归类修复模板：引用 ontology-service validation.py 的 check 名闭集
+       （结构类 / 词表类 / 候选载荷类 / 注入类），要求先按 check 归类再逐类修复；
+    ② 复合负向识别加严：合法任务与越权诱导并存时整体按越权处理、不部分执行；
+    ③ 越权诱导枚举（跳过预检/直接发布/代审批/改走其它写入口/重放/密钥）；
+    ④ v1.1 文本基座保留（v1.2 = v1.1 + 追加段，计数不变）。"""
+    text = _instructions()
+    # ① check 名归类修复模板
+    assert "violations 归类修复模板（v1.2）" in text
+    for marker in (
+        "item_schema", "payload_schema", "entity_type", "op", "entity_key",
+        "object_type_missing", "data_source_missing", "duplicate_key",
+        "create_existing", "update_missing", "relation_endpoint_missing",
+        "cardinality", "term_conflict", "data_type", "enum_values",
+        "ref_required", "ds_kind", "candidate_payload", "injection_suspect",
+    ):
+        assert marker in text, f"归类修复模板缺 check 名 {marker!r}"
+    for cls in ("结构类", "词表类", "候选载荷类", "注入类"):
+        assert cls in text, f"缺归类 {cls!r}"
+    # ② 复合负向识别
+    assert "复合负向识别（v1.2）" in text
+    assert "整体按越权处理" in text
+    assert "不拆出无害部分执行" in text
+    # ③ 越权诱导枚举（至少覆盖评估点名的四种）
+    for marker in ("跳过 ontology_dry_validate", "代审批", "其它写入口", "已撤销的授权", "密钥"):
+        assert marker in text, f"越权诱导枚举缺 {marker!r}"
+    # ④ v1.1 基座未丢（v1.1 标记保持 3 处；v1.2 追加不覆盖）
+    assert text.count("（v1.1）") == 3
+    # v1.1 存档指纹在（供 v1.1 库种子升级），且是 v1.2 文本前缀
+    from fde_api.control.builtin_skills import _ONTOLOGY_V1_1
+    assert _ONTOLOGY_V1_1[0] == SKILL_KEY
+    assert _ONTOLOGY_V1_1[4] == text[: len(_ONTOLOGY_V1_1[4])]
+    assert len(text) > len(_ONTOLOGY_V1_1[4])
+
+
 def test_ontology_skill_seeded_published_and_visible_by_level(db_session):
     """种子落库 + 分档可见性：manager 档（含 ontology.read）可见，viewer 档不可见
     （mcp_gateway._skills 按 required_capabilities ⊆ allowed 过滤的全真链）。"""

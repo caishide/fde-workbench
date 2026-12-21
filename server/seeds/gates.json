@@ -21,7 +21,8 @@
       "segment 为抽取器按 v0.3.2 规则归类（售前/交付/交付后/横切），P1 建模时可复核",
       "gates.json 是门禁定义模板（含证据清单），Gate 表按 project 实例化时引用",
       "goal-r3 P1-5：gates 增 applicable_industries（null=全行业通用；行业专属门禁随行业模板库 A7 扩展时填充）",
-      "B#21（2026-11-06）：G9 exit_condition 手工挂接评测协议机器可算化公式——extract-sop-map.py 重生成会覆盖此字段，由 test_state_ownership_reconciliation.py 钉住（重生成后须重挂）"
+      "B#21（2026-11-06）：G9 exit_condition 手工挂接评测协议机器可算化公式——extract-sop-map.py 重生成会覆盖此字段，由 test_state_ownership_reconciliation.py 钉住（重生成后须重挂）",
+      "2026-12-02 P1 拍板（S3 / fde-158）：G9 验收增「业务结果」必填三选一（client_usable 客户可用 / paid 已付费 / willing_refer 愿推荐）——G9 行 business_result_required=true，空白/非闭集值由 gate_service.decide_gate 拒绝；exit_condition 原文与 B#21 钉不动"
     ],
     "warnings": []
   },
@@ -234,7 +235,8 @@
       "fail_exit": "回滚上一段位；连续两段不达标→高管对话",
       "source_uri": "deliverables/fde-sop-v1.1/门禁与阶段唯一映射表-v1.3.md#L21",
       "source_sha256": "99c2d2b6862b637944a039c36c665e808aac3cc276cea55ea80b1adac8a8e4b4",
-      "applicable_industries": null
+      "applicable_industries": null,
+      "business_result_required": true
     }
   ]
 }

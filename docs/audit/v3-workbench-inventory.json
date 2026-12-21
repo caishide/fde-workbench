@@ -2,9 +2,9 @@
  "route_count": 592,
  "blueprint_count": 60,
  "table_count": 176,
- "revision_count": 111,
+ "revision_count": 112,
  "heads": [
-  "b9f2e6a4c8d1"
+  "c7f1e4a9b2d6"
  ],
  "roots": [
   "ebb003a5c3a8"
@@ -98,22 +98,6 @@
     "deliverer_admissions"
    ],
    "add_column_tables": []
-  },
-  "c4e8b2f6a9d3": {
-   "file": "c4e8b2f6a9d3_solution_client_confirmation.py",
-   "down_revision": "a7c3e9f1b5d2",
-   "create_tables": [],
-   "add_column_tables": [
-    "project_solutions"
-   ]
-  },
-  "e6d4a8c2b7f1": {
-   "file": "e6d4a8c2b7f1_dispute_resolution.py",
-   "down_revision": "c4e8b2f6a9d3",
-   "create_tables": [],
-   "add_column_tables": [
-    "commercial_opportunities"
-   ]
   },
   "a7c9e1f3b5d7": {
    "file": "a7c9e1f3b5d7_audit_h02_ledger_idempotency.py",
@@ -346,6 +330,14 @@
     "agent_artifacts"
    ]
   },
+  "b9f2e6a4c8d1": {
+   "file": "b9f2e6a4c8d1_platform_sla_entries.py",
+   "down_revision": "e6d4a8c2b7f1",
+   "create_tables": [
+    "platform_sla_entries"
+   ],
+   "add_column_tables": []
+  },
   "c1a4e7b3d9f2": {
    "file": "c1a4e7b3d9f2_m7_project_ontology_roles.py",
    "down_revision": "b8d2f6a0c4e8",
@@ -422,6 +414,14 @@
    "create_tables": [],
    "add_column_tables": []
   },
+  "c4e8b2f6a9d3": {
+   "file": "c4e8b2f6a9d3_solution_client_confirmation.py",
+   "down_revision": "a7c3e9f1b5d2",
+   "create_tables": [],
+   "add_column_tables": [
+    "project_solutions"
+   ]
+  },
   "c4f7a2d9e1b6": {
    "file": "c4f7a2d9e1b6_ai_call_audit_attribution.py",
    "down_revision": "d5f9a3c7e1b4",
@@ -471,6 +471,14 @@
     "gates",
     "ontology_terms",
     "project_evidence"
+   ]
+  },
+  "c7f1e4a9b2d6": {
+   "file": "c7f1e4a9b2d6_gate_business_result.py",
+   "down_revision": "b9f2e6a4c8d1",
+   "create_tables": [],
+   "add_column_tables": [
+    "gates"
    ]
   },
   "c8d2f6a4e9b1": {
@@ -784,6 +792,14 @@
    ],
    "add_column_tables": []
   },
+  "e6d4a8c2b7f1": {
+   "file": "e6d4a8c2b7f1_dispute_resolution.py",
+   "down_revision": "c4e8b2f6a9d3",
+   "create_tables": [],
+   "add_column_tables": [
+    "commercial_opportunities"
+   ]
+  },
   "e7b2c4d9f1a3": {
    "file": "e7b2c4d9f1a3_commercial_g4_opportunity_attribution.py",
    "down_revision": "c4f7a2d9e1b6",
@@ -1020,14 +1036,6 @@
    "add_column_tables": [
     "gates"
    ]
-  },
-  "b9f2e6a4c8d1": {
-   "file": "b9f2e6a4c8d1_platform_sla_entries.py",
-   "down_revision": "e6d4a8c2b7f1",
-   "create_tables": [
-    "platform_sla_entries"
-   ],
-   "add_column_tables": []
   }
  }
 }

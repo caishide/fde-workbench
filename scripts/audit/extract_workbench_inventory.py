@@ -266,6 +266,7 @@ from fde_api.auth.models import Base
 MODEL_MODULES = [
     "fde_api.agents.models",
     "fde_api.auth.models",
+    "fde_api.commercial.sla_ledger",  # 2026-12-21：admin_routes 局部导入致抽取期同名表漏记−1（176→175 回归修复）
     "fde_api.control.chat",
     "fde_api.control.lcsc_skills",
     "fde_api.control.model_preferences",

@@ -73,6 +73,9 @@ interface GateDto {
   fail_exit: string | null
   decision_semantics: string[] | null
   template_source_uri: string | null
+  /** G9 业务结果（2026-12-02 P1 拍板 S3/fde-158）；可选——旧服务端载荷无此键 */
+  business_result?: string | null
+  business_result_required?: boolean
   revision?: number
 }
 
@@ -94,9 +97,16 @@ interface GatesView {
 type EvidenceItem = { label: string; source_uri: string; content_hash: string }
 type GateConfirmation =
   | { kind: "evidence"; gate: GateDto; items: EvidenceItem[] }
-  | { kind: "decision"; gate: GateDto; result: string; accepted_labels: string[]; decision?: string; note?: string; confirm_password?: string }
+  | { kind: "decision"; gate: GateDto; result: string; accepted_labels: string[]; decision?: string; note?: string; confirm_password?: string; business_result?: string }
 
 type WriteOutcome = "saved" | "rejected" | "recheck"
+
+/** G9 业务结果三选一本地兜底（服务端 workbench/options.py 下发优先）。 */
+const BUSINESS_RESULT_FALLBACK: Array<{ value: string; label: string }> = [
+  { value: "client_usable", label: "客户可用" },
+  { value: "paid", label: "已付费" },
+  { value: "willing_refer", label: "愿推荐" },
+]
 
 interface GateBoardProps {
   projectId: string
@@ -349,6 +359,7 @@ function GateCard({ gate, canManage, busy, isAdmin, options, onWrite }: GateCard
   const [accepted, setAccepted] = useState<Record<string, boolean>>({})
   const [result, setResult] = useState<string>("pass")
   const [g8Decision, setG8Decision] = useState<string>("proceed")
+  const [businessResult, setBusinessResult] = useState<string>("")
   const [note, setNote] = useState("")
   // V3 T-G1：候选采纳的目标清单项选择（task 形键 = task_key|uri|hash 复合；
   // T-W7：workflow 形键 = wf:run|node|uri|hash——同指纹两形并存时键域不撞）
@@ -361,6 +372,12 @@ function GateCard({ gate, canManage, busy, isAdmin, options, onWrite }: GateCard
   const decidable = gate.status === "evidence"
   const isG8 = gate.gate_key === "G8"
   const isG9 = gate.gate_key === "G9"
+  // G9 业务结果三选一：模板标记 business_result_required=true 时（或 G9 且服务端未下发标记的旧载荷兜底）
+  const businessResultRequired = isG9 && (gate.business_result_required ?? true)
+  const businessResultOptions = options.business_result_options?.length
+    ? options.business_result_options
+    : BUSINESS_RESULT_FALLBACK
+  const businessResultValid = !businessResultRequired || result === "fail" || businessResult !== ""
   const manualItems = gate.checklist
     .map((item) => ({
       label: item.label,
@@ -401,6 +418,7 @@ function GateCard({ gate, canManage, busy, isAdmin, options, onWrite }: GateCard
       setNote("")
       setResult("pass")
       setG8Decision("proceed")
+      setBusinessResult("")
       setCandidateLabels({})
     }
   }
@@ -600,6 +618,17 @@ function GateCard({ gate, canManage, busy, isAdmin, options, onWrite }: GateCard
                   </select>
                 </label>
               ) : null}
+              {businessResultRequired && result !== "fail" ? (
+                <label>
+                  G9 业务结果（必选）
+                  <select disabled={editingBlocked} value={businessResult} onChange={(event) => setBusinessResult(event.target.value)}>
+                    <option value="">请选择</option>
+                    {businessResultOptions.map((option) => (
+                      <option key={option.value} value={option.value}>{option.label}</option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
             </div>
             <input
               value={note}
@@ -616,7 +645,8 @@ function GateCard({ gate, canManage, busy, isAdmin, options, onWrite }: GateCard
                   busy ||
                   confirmation !== null ||
                   (result === "pass" && acceptedCount < reviewItems.length) ||
-                  (result === "conditional_pass" && reviewItems.some((item) => !item.claim_status))
+                  (result === "conditional_pass" && reviewItems.some((item) => !item.claim_status)) ||
+                  !businessResultValid
                 }
                 onClick={() => setConfirmation({
                   kind: "decision",
@@ -627,6 +657,7 @@ function GateCard({ gate, canManage, busy, isAdmin, options, onWrite }: GateCard
                       .map((item) => item.label)
                     : [],
                   ...(isG8 && result === "pass" ? { decision: g8Decision } : {}),
+                  ...(businessResultRequired && result !== "fail" && businessResult ? { business_result: businessResult } : {}),
                   ...(note.trim() ? { note: note.trim() } : {}),
                 })}
               >
@@ -662,6 +693,9 @@ function GateCard({ gate, canManage, busy, isAdmin, options, onWrite }: GateCard
             <>
               <p>裁定：{confirmation.result} {confirmation.decision}</p>
               <p>本次接受：{confirmation.result === "pass" ? confirmation.accepted_labels.join("、") || "无" : "无"}</p>
+              {confirmation.business_result ? (
+                <p>业务结果：{businessResultOptions.find((option) => option.value === confirmation.business_result)?.label ?? confirmation.business_result}</p>
+              ) : null}
               {confirmation.note ? <p>说明：{confirmation.note}</p> : null}
               {isG8 && isAdmin && confirmation.result === "pass" ? (
                 <label>
