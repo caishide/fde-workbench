@@ -17,6 +17,7 @@
 - **B1 同档对照复测（qwen3:14b＋Skill v1.2，2026-12-21 OWNER 拍板 A 档）**：dev+acceptance 42 例实跑 **21/42=50.0%**（dev 8/18、acceptance 13/24；Wilson [35.5%,64.5%]）仍 <80%；记录 `docs/audit/AF1同档对照复测记录-qwen3-14b-skillv1.2-2026-12-21.md`（只测量不改裁决；未改门禁/300s 预算/终评 35/60 口径；hidden 18 未开）；计划文档加第五轮记录。
 - **本体候选技能 v1.3（2026-12-21，依据 B1 同档复测 42 例失败面修订）**：`ontology-candidate-engineering` 追加 v1.3 修订段——首轮即完整（禁骨架候选先行，每轮候选都进证据面核查）；evidence_quote 逐字口径加严（整句/整行/整表格行原样复制，禁拼接改写与去 markdown 标记，提交前全文搜索式自检）；property_definitions `entity_key` 不带对象前缀；payload_schema 多键修正只删被点名键并保留证据七键（action/logic 载荷闭集）；预检非 pass 不得收尾、材料含冲突时首轮按字面提交让预检暴露真实 violations；歧义须写「待人工决策」、工具调用走结构化通道。v1.2 全文存档 `_ONTOLOGY_V1_2`（升级链同时认 v1.0/v1.1/v1.2），manifest 1.3.0。
 - **B1 同档对照第二轮复测（v1.3 vs v1.2，qwen3:14b 同 42 例，2026-12-21）**：v1.2 21/42=50.0% → v1.3 **22/42=52.4%**（dev 6/18、acceptance 16/24；Wilson [37.7%,66.6%]）仍 <80%；局部修复 T2-06 0/3→3/3、fact_or_inference 6→1，但 budget_exceeded 2→9、no_fabricated_pass 1→5 副作用；判定 Skill 微调收益到边界 → 建议 B 换档；记录 `docs/audit/AF1同档对照复测记录-qwen3-14b-skillv1.3-2026-12-21.md`。
+- **架构对标评估 v2（现状复核版，2026-12-21）**：`docs/audit/架构对标评估-v2-现状复核版-2026-12-21.md`——按当日 7 个 PR 合并后的系统状态独立新写（v1 保留为历史留档）。全部代码数字当晚实测；每条事实标注 [实测]/[报告]/[推断]；弃用 v1 的达成度百分比。改变三处判断：业务结果计量（G9 三选一已落码为定性项，但验收公式引用的《交付效果评测协议 v0》自标 PROPOSED 零代码）、Harness Planning（`serialize_run.plan` 已落）、MCP 传输（已核验可互通）。附 v1 勘误 8 条。
 
 ## [未发布] — 便携版 r66 打包轮：三源版本串 bump 至 r66＋并入 #647 角色首屏／#648 留资扁平载荷热修（2026-12-12）
 
