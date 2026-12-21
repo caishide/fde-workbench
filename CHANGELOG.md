@@ -13,6 +13,7 @@
 - **MCP 传输互通核验（B7）**：新增只读探针 `server/tests/test_mcp_transport_conformance.py`（14 例）＋`docs/audit/MCP传输兼容性核验-2026-12-21.md`——按 MCP 2025-03-26 Streamable HTTP／Lifecycle 逐条对照；结论可互通，2 缺口（批处理数组 400/-32600、Origin 未校验）3 备注；未改生产代码。
 - **Harness 统一编排层最小设计建议（B2，待 OWNER 拍板）**：`docs/implementation/Harness统一编排层-最小设计建议-2026-12-21.md`——推荐以 `WorkflowRun` 为外层编排主状态机、`AgentRun` 为执行单元；提案零代码改动。
 - **B1 模型档升级复测决策卡/操作卡（2026-12-21）**：`docs/implementation/B1-模型档升级复测操作卡-2026-12-21.md`——基准 35/60=58.3%（Wilson [45.7%,69.9%]）、12-12 两轮定向复测与公开采样归因、60 用例面板实测条件、三档候选与推荐 A（同档对照）；待 OWNER 拍板 Q1–Q3；未跑模型、零代码。计划文档 B1 状态更新＋§八阻塞登记追加。
+- **Harness 方案 A 第一批（B2 P-H1＋P-H4，2026-12-21 OWNER 拍板）**：`serialize_run` 新增 `plan` 摘要（版本＋拓扑序步骤 key/类型/依赖/状态，列表行瘦身去 plan）；新增契约测试 `server/tests/test_harness_plan_and_resume_contract.py`（8 例：计划摘要/版本钉住/resume 仅 failed/不重规划/已完成节点复用/hops 熔断）；零迁移、零新表新列；P-H2/P-H3 与档 2 续跑留待后续。
 
 ## [未发布] — 便携版 r66 打包轮：三源版本串 bump 至 r66＋并入 #647 角色首屏／#648 留资扁平载荷热修（2026-12-12）
 
