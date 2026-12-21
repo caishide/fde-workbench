@@ -14,6 +14,7 @@
 - **Harness 统一编排层最小设计建议（B2，待 OWNER 拍板）**：`docs/implementation/Harness统一编排层-最小设计建议-2026-12-21.md`——推荐以 `WorkflowRun` 为外层编排主状态机、`AgentRun` 为执行单元；提案零代码改动。
 - **B1 模型档升级复测决策卡/操作卡（2026-12-21）**：`docs/implementation/B1-模型档升级复测操作卡-2026-12-21.md`——基准 35/60=58.3%（Wilson [45.7%,69.9%]）、12-12 两轮定向复测与公开采样归因、60 用例面板实测条件、三档候选与推荐 A（同档对照）；待 OWNER 拍板 Q1–Q3；未跑模型、零代码。计划文档 B1 状态更新＋§八阻塞登记追加。
 - **Harness 方案 A 第一批（B2 P-H1＋P-H4，2026-12-21 OWNER 拍板）**：`serialize_run` 新增 `plan` 摘要（版本＋拓扑序步骤 key/类型/依赖/状态，列表行瘦身去 plan）；新增契约测试 `server/tests/test_harness_plan_and_resume_contract.py`（8 例：计划摘要/版本钉住/resume 仅 failed/不重规划/已完成节点复用/hops 熔断）；零迁移、零新表新列；P-H2/P-H3 与档 2 续跑留待后续。
+- **B1 同档对照复测（qwen3:14b＋Skill v1.2，2026-12-21 OWNER 拍板 A 档）**：dev+acceptance 42 例实跑 **21/42=50.0%**（dev 8/18、acceptance 13/24；Wilson [35.5%,64.5%]）仍 <80%；记录 `docs/audit/AF1同档对照复测记录-qwen3-14b-skillv1.2-2026-12-21.md`（只测量不改裁决；未改门禁/300s 预算/终评 35/60 口径；hidden 18 未开）；计划文档加第五轮记录。
 
 ## [未发布] — 便携版 r66 打包轮：三源版本串 bump 至 r66＋并入 #647 角色首屏／#648 留资扁平载荷热修（2026-12-12）
 
