@@ -10,6 +10,8 @@
 - **清单/口径**：`HEAD_REVISION` → `c7f1e4a9b2d6`（112）；重生成 `v3-*` 清单（176 表 / 112 迁移）；`archify candidate.json` sublabel 112；抽取脚本 `MODEL_MODULES` 补 `fde_api.commercial.sla_ledger`（修重生成漏 `platform_sla_entries` 表）。
 - **测试**：新增 G9 门禁 4 例＋gate-board 3 例；定向回归 67＋32＋10 passed；全量 5314 passed，107 failed / 53 errors 经抽样在 main 基线逐例同结果复现（无 Redis:16379、时钟/时区）属环境项。
 - **文档**：`docs/audit/架构对标评估-FDE-ontology-vs-六层交付体系-2026-12-21.md`、`docs/implementation/按评估建议完善任务计划-2026-12-21.md`。
+- **MCP 传输互通核验（B7）**：新增只读探针 `server/tests/test_mcp_transport_conformance.py`（14 例）＋`docs/audit/MCP传输兼容性核验-2026-12-21.md`——按 MCP 2025-03-26 Streamable HTTP／Lifecycle 逐条对照；结论可互通，2 缺口（批处理数组 400/-32600、Origin 未校验）3 备注；未改生产代码。
+- **Harness 统一编排层最小设计建议（B2，待 OWNER 拍板）**：`docs/implementation/Harness统一编排层-最小设计建议-2026-12-21.md`——推荐以 `WorkflowRun` 为外层编排主状态机、`AgentRun` 为执行单元；提案零代码改动。
 
 ## [未发布] — 便携版 r66 打包轮：三源版本串 bump 至 r66＋并入 #647 角色首屏／#648 留资扁平载荷热修（2026-12-12）
 
