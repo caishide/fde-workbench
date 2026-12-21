@@ -591,6 +591,12 @@ class Gate(Base, TimestampMixin, VersionedMixin):
             "ontology_dependency IN ('required', 'optional', 'none')",
             name="ck_gates_ontology_dependency",
         ),
+        # 2026-12-02 P1 拍板（S3 / fde-158）：G9「业务结果」闭集（可空=历史行/非 G9）
+        CheckConstraint(
+            "business_result IS NULL OR "
+            "business_result IN ('client_usable', 'paid', 'willing_refer')",
+            name="ck_gates_business_result",
+        ),
         Index("ix_gates_project_id", "project_id"),
     )
 
@@ -647,6 +653,10 @@ class Gate(Base, TimestampMixin, VersionedMixin):
     ontology_dependency_baseline_by_user_id: Mapped[str | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
+    # 2026-12-02 P1 拍板（S3 / fde-158）：G9 上线门验收增「业务结果」必填三选一
+    # （客户可用 / 已付费 / 愿推荐）。可空列——历史已过门行/非 G9 行 NULL（读时
+    # 兼容）；必填校验在 gate_service.decide_gate（G9 的 pass/conditional_pass）。
+    business_result: Mapped[str | None] = mapped_column(String(20))
 
     project: Mapped[Project] = relationship(back_populates="gates")
 

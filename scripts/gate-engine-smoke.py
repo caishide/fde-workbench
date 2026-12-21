@@ -293,7 +293,16 @@ def main(app=None, settings=None) -> int:
         r = post_gate(
             f"{gates_url}/G9/decision", json={"result": "conditional_pass"}, headers=admin_headers
         )
-        check("G9 conditional_pass 过门", r.status_code == 200 and r.get_json()["data"]["status"] == "conditional_pass")
+        check("G9 缺业务结果 400", r.status_code == 400 and r.get_json()["error"]["code"] == "gate_business_result_required")
+        r = post_gate(
+            f"{gates_url}/G9/decision",
+            json={"result": "conditional_pass", "business_result": "client_usable"},
+            headers=admin_headers,
+        )
+        check(
+            "G9 conditional_pass 过门",
+            r.status_code == 200 and r.get_json()["data"]["status"] == "conditional_pass",
+        )
         r = post_gate(
             f"{gates_url}/G3/decision", json={"result": "pass"}, headers=admin_headers
         )

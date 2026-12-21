@@ -53,6 +53,9 @@ from fde_api.workbench.models import Gate, OperationEvent, Project, ProjectMembe
 GATE_STATUSES = ("pending", "evidence", "passed", "conditional_pass", "failed")
 GATE_RESULTS = ("pass", "conditional_pass", "fail")
 G8_DECISIONS = ("proceed", "pivot", "stop")
+# 2026-12-02 P1 拍板（S3 / fde-158）：G9「业务结果」三选一闭集——客户可用 / 已付费 / 愿推荐。
+# 存库值（英文键）与前端选项表（workbench/options.py::BUSINESS_RESULT_OPTIONS）同源。
+BUSINESS_RESULTS = ("client_usable", "paid", "willing_refer")
 # 模板 checklist 项的合法 claim_status；null = 未提交（§5.3：accepted 之外一律黄标）
 CLAIM_STATUSES = ("claimed", "accepted")
 
@@ -231,6 +234,8 @@ def summarize_project_gates(*, actor: User, project_id: str) -> dict[str, Any]:
                 "node_key": gate["node_key"],
                 "status": gate["status"],
                 "decision": gate["decision"],
+                # 2026-12-02 P1 拍板（S3 / fde-158）：G9 业务结果（只读摘要随带；旧行 NULL）
+                "business_result": gate.get("business_result"),
                 "signer_role": gate["signer_role"],
                 "submitted_at": gate["submitted_at"],
                 "decided_at": gate["decided_at"],
@@ -427,6 +432,15 @@ def decide_gate(
         raise GateServiceError(
             "invalid_request", "accepted_labels 必须是字符串数组。", 400
         )
+    business_result = payload.get("business_result")
+    if business_result is not None and (
+        not isinstance(business_result, str) or not business_result.strip()
+    ):
+        raise GateServiceError(
+            "invalid_request",
+            "business_result 必须是字符串（业务结果三选一）。",
+            400,
+        )
     note = _optional_note(payload)
 
     session = db.session()
@@ -508,6 +522,37 @@ def decide_gate(
                         "decision 三态拍板仅限 G8 试点毕业门。",
                         400,
                     )
+            # 2026-12-02 P1 拍板（S3 / fde-158）：G9 上线门验收增「业务结果」必填三选一。
+            # 仅 G9 的 pass/conditional_pass 强制（fail 不要求）；闭集外值一律 400。
+            # 非 G9 门禁携带 business_result 同样 400（该字段只属 G9 验收语义）。
+            if gate.gate_key == "G9" and result in ("pass", "conditional_pass"):
+                if business_result is None:
+                    raise GateServiceError(
+                        "gate_business_result_required",
+                        "G9 上线门验收必须填写业务结果：client_usable（客户可用）/"
+                        "paid（已付费）/ willing_refer（愿推荐）三选一。",
+                        400,
+                    )
+                if business_result not in BUSINESS_RESULTS:
+                    raise GateServiceError(
+                        "invalid_request",
+                        "business_result 必须是 client_usable / paid / willing_refer 之一。",
+                        400,
+                    )
+            elif gate.gate_key != "G9" and business_result is not None:
+                raise GateServiceError(
+                    "gate_business_result_not_allowed",
+                    "business_result 仅用于 G9 上线门验收。",
+                    400,
+                )
+            elif gate.gate_key == "G9" and business_result is not None:
+                # G9 + fail 时若携带也必须合法（不让非法值经失败路径落库）
+                if business_result not in BUSINESS_RESULTS:
+                    raise GateServiceError(
+                        "invalid_request",
+                        "business_result 必须是 client_usable / paid / willing_refer 之一。",
+                        400,
+                    )
 
             # V3.3 M5-WP2：本体辅助校验（S-16 档位降级/D31 处置闸）。
             try:
@@ -582,6 +627,9 @@ def decide_gate(
                 gate.evidence_checklist = checklist
                 gate.status = "failed"
                 changes["fail_exit"] = template.get("fail_exit") or ""
+            if business_result is not None:
+                gate.business_result = business_result
+                changes["business_result"] = business_result
             gate.decided_at = datetime.now(timezone.utc)
             gate.decided_by_user_id = actor.id
             changes["decided_by_user_id"] = actor.id
@@ -995,6 +1043,12 @@ def _serialize_gate(
         "decision_semantics": template.get("decision_semantics") if template else None,
         "template_source_uri": template.get("source_uri") if template else None,
         "template_hash": gate.template_hash,
+        # 2026-12-02 P1 拍板（S3 / fde-158）：G9「业务结果」——旧行 NULL 读时兼容；
+        # 必填标记随模板（G9=true 其余门=false）下发给桌面端控制表单必选。
+        "business_result": gate.business_result,
+        "business_result_required": bool(
+            template.get("business_result_required") if template else False
+        ),
         # 提交证据与人工裁定共用门禁行版本，与语法代际 lifecycle_version 分离。
         "revision": gate.version,
         # V3 T-G2（WB-DEF-5）：冻结哈希 vs 现行 gates.json 比对呈现；NULL=未知出处不误报

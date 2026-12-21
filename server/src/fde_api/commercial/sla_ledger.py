@@ -147,8 +147,10 @@ class PlatformSlaEntry(Base, TimestampMixin):
     note: Mapped[str | None] = mapped_column(String(500))
 
 
-def serialize_sla_entry(entry: PlatformSlaEntry) -> dict[str, Any]:
-    """台账读面投影：超时判定读时现算（overdue 不落列）。"""
+def serialize_sla_entry(
+    entry: PlatformSlaEntry, *, now: datetime | None = None
+) -> dict[str, Any]:
+    """台账读面投影：超时判定读时现算（overdue 不落列）；now 供调用/测试注入冻结时刻。"""
     return {
         "id": entry.id,
         "action": entry.action,
@@ -160,7 +162,9 @@ def serialize_sla_entry(entry: PlatformSlaEntry) -> dict[str, Any]:
         "completed_at": entry.completed_at.isoformat() if entry.completed_at else None,
         "escalated_at": entry.escalated_at.isoformat() if entry.escalated_at else None,
         "status": entry.status,
-        "overdue": is_overdue(due_at=entry.due_at, completed_at=entry.completed_at),
+        "overdue": is_overdue(
+            due_at=entry.due_at, completed_at=entry.completed_at, now=now
+        ),
         "note": entry.note,
     }
 

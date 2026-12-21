@@ -137,7 +137,8 @@ def test_open_and_complete_entry(db_session):
     db_session.flush()
     assert entry.tier == "front_review"
     assert entry.due_at.date().isoformat() == "2026-12-14"  # 周五→周一
-    data = serialize_sla_entry(entry)
+    # 冻结 now 在 due 之前（日期腐烂修复：此前用真实时钟，2026-12-14 之后 ref 必红）
+    data = serialize_sla_entry(entry, now=datetime(2026, 12, 13, 10, 0, tzinfo=UTC))
     assert data["status"] == "open"
     assert data["overdue"] is False
     done = complete_sla_entry(db_session, actor=admin, entry_id=entry.id)

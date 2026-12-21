@@ -2,6 +2,15 @@
 
 本文件记录 FDE Workbench 开源版本的主要变化。版本号遵循语义化版本规范；首次公开源码版本为 `v0.1.0`。
 
+## [未发布] — 对标评估落码：G9「业务结果」必填三选一＋本体候选技能 v1.2（2026-12-21）
+
+- **依据**：2026-12-02 P1 拍板（S3 / fde-158）「G9 上线门验收增业务结果必填项」＋《架构对标评估-FDE-ontology-vs-六层交付体系-2026-12-21》P1-2 / P1-3。
+- **G9 业务结果**：G9 pass/conditional_pass 必填 `business_result` 三选一（`client_usable` 客户可用 / `paid` 已付费 / `willing_refer` 愿推荐）——`seeds/gates.json` G9 增 `business_result_required`；迁移 `c7f1e4a9b2d6`（`gates.business_result` 可空列 + CHECK 闭集，挂 `b9f2e6a4c8d1`，head 112）；`gate_service.decide_gate` 缺项 400 `gate_business_result_required`、非 G9 携带 400 `gate_business_result_not_allowed`、闭集外 `invalid_request`，fail 不要求；序列化/只读摘要随带；`workbench/options.py`＋前端 `GateBoard.tsx` 三选一必选控件（未选禁用预览）；手册两份＋HelpPage 同步。
+- **技能 v1.2**：`ontology-candidate-engineering` 追加「violations 归类修复模板（按 check 名四类）」＋「复合负向识别（合法要求与越权诱导并存整体拒绝）」；v1.1 全文存档 `_ONTOLOGY_INSTRUCTIONS_V11`，种子升级链同时认 v1.0 / v1.1，manifest 1.2.0。
+- **清单/口径**：`HEAD_REVISION` → `c7f1e4a9b2d6`（112）；重生成 `v3-*` 清单（176 表 / 112 迁移）；`archify candidate.json` sublabel 112；抽取脚本 `MODEL_MODULES` 补 `fde_api.commercial.sla_ledger`（修重生成漏 `platform_sla_entries` 表）。
+- **测试**：新增 G9 门禁 4 例＋gate-board 3 例；定向回归 67＋32＋10 passed；全量 5314 passed，107 failed / 53 errors 经抽样在 main 基线逐例同结果复现（无 Redis:16379、时钟/时区）属环境项。
+- **文档**：`docs/audit/架构对标评估-FDE-ontology-vs-六层交付体系-2026-12-21.md`、`docs/implementation/按评估建议完善任务计划-2026-12-21.md`。
+
 ## [未发布] — 便携版 r66 打包轮：三源版本串 bump 至 r66＋并入 #647 角色首屏／#648 留资扁平载荷热修（2026-12-12）
 
 - **打包源**＝合并后 main `a9393d54`（#649 合并后顶；含 #647 桌面角色首屏引导 `RoleGuidePage.tsx`＋`registration_entry` 透出、#648 桌面 `PublicDiagnosticPage` 留资扁平载荷热修）＋r66 三源 bump 提交 `d793e4ff`。

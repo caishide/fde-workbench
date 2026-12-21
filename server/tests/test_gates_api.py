@@ -206,16 +206,78 @@ def test_g8_conditional_pass_is_rejected(admin_client, gate_project):
 
 
 def test_g9_conditional_pass_still_allowed(admin_client, gate_project):
-    """conditional_pass 仅限 G9 上线门：修复不得误伤。"""
+    """conditional_pass 仅限 G9 上线门：修复不得误伤。
+
+    2026-12-02 P1 拍板（S3 / fde-158）起 G9 pass/conditional_pass 须附「业务结果」
+    三选一（本条随拍板更新：补 business_result=client_usable）。"""
     _project, gates_url, leader_client = gate_project
     revision = _submit_all_evidence(admin_client, gates_url, "G9")
 
     response = leader_client.post(
-        f"{gates_url}/G9/decision", json={"expected_revision": revision, "result": "conditional_pass"}
+        f"{gates_url}/G9/decision",
+        json={"expected_revision": revision, "result": "conditional_pass", "business_result": "client_usable"},
     )
 
-    assert response.status_code == 200
+    assert response.status_code == 200, response.get_data(as_text=True)
     assert response.json["data"]["status"] == "conditional_pass"
+    assert response.json["data"]["business_result"] == "client_usable"
+
+
+def test_g9_business_result_required_on_pass_and_conditional(admin_client, gate_project):
+    """G9 业务结果必填三选一（2026-12-02 P1 拍板 S3 / fde-158）：缺项 400 且门不变。"""
+    _project, gates_url, leader_client = gate_project
+    revision = _submit_all_evidence(admin_client, gates_url, "G9")
+
+    missing = leader_client.post(
+        f"{gates_url}/G9/decision", json={"expected_revision": revision, "result": "pass"}
+    )
+    assert missing.status_code == 400
+    assert missing.json["error"]["code"] == "gate_business_result_required"
+    # 非法值同样拒绝（闭集 client_usable / paid / willing_refer）
+    bad = leader_client.post(
+        f"{gates_url}/G9/decision",
+        json={"expected_revision": revision, "result": "pass", "business_result": "unknown_value"},
+    )
+    assert bad.status_code == 400
+    assert bad.json["error"]["code"] == "invalid_request"
+    gates_snapshot = leader_client.get(gates_url).json["data"]["gates"]
+    g9 = next(g for g in gates_snapshot if g["gate_key"] == "G9")
+    assert g9["status"] == "evidence" and g9["business_result"] is None
+
+    ok = leader_client.post(
+        f"{gates_url}/G9/decision",
+        json={"expected_revision": revision, "result": "pass", "business_result": "paid"},
+    )
+    assert ok.status_code == 200, ok.get_data(as_text=True)
+    assert ok.json["data"]["status"] == "passed"
+    assert ok.json["data"]["business_result"] == "paid"
+    assert ok.json["data"]["business_result_required"] is True
+
+
+def test_g9_business_result_not_allowed_on_other_gates(admin_client, gate_project):
+    """业务结果字段只属 G9：非 G9 门禁携带一律 400（且门状态不变）。"""
+    _project, gates_url, leader_client = gate_project
+    revision = _submit_all_evidence(admin_client, gates_url, "G6")
+
+    response = leader_client.post(
+        f"{gates_url}/G6/decision",
+        json={"expected_revision": revision, "result": "pass", "business_result": "paid"},
+    )
+    assert response.status_code == 400
+    assert response.json["error"]["code"] == "gate_business_result_not_allowed"
+
+
+def test_g9_fail_requires_no_business_result(admin_client, gate_project):
+    """G9 判 fail 不要求业务结果（拍板否决时不存在「业务结果」这一事实）。"""
+    _project, gates_url, leader_client = gate_project
+    revision = _submit_all_evidence(admin_client, gates_url, "G9")
+
+    response = leader_client.post(
+        f"{gates_url}/G9/decision", json={"expected_revision": revision, "result": "fail"}
+    )
+    assert response.status_code == 200, response.get_data(as_text=True)
+    assert response.json["data"]["status"] == "failed"
+    assert response.json["data"]["business_result"] is None
 
 
 def test_g8_pass_requires_written_decision(admin_client, gate_project):

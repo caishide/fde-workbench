@@ -596,6 +596,9 @@ const SECTIONS: HelpSection[] = [
               G8 过门时<strong>必须书面拍板</strong>：proceed / pivot / stop 三选一，不选会被拒绝。
             </>,
             <>
+              G9 且选 pass / conditional_pass 时<strong>必须选「业务结果」三选一</strong>：客户可用 / 已付费 / 愿推荐——不选会被拒绝；判 fail 不要求。
+            </>,
+            <>
               可附 500 字以内的拍板说明，提交后事件留痕追加一条。
             </>,
           ]}

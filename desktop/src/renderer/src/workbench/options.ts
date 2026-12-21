@@ -32,6 +32,8 @@ export interface WorkbenchOptions {
   c_handling_options: OptionItem[]
   sow_options: OptionItem[]
   business_categories: BusinessCategoryOption[]
+  /** G9 业务结果三选一（2026-12-02 P1 拍板 S3/fde-158）；缺省时 GateBoard 用本地兜底常量 */
+  business_result_options?: OptionItem[]
 }
 
 /** 本地兜底：与 server/src/fde_api/workbench/options.py 一致（服务端不可达时用）。 */
@@ -67,6 +69,11 @@ export const FALLBACK_OPTIONS: WorkbenchOptions = {
     { key: "pov", value: "PoV验证", label: "PoV验证" },
     { key: "deployment", value: "生产部署", label: "生产部署" },
     { key: "handover", value: "培训预交接", label: "培训预交接" },
+  ],
+  business_result_options: [
+    { value: "client_usable", label: "客户可用" },
+    { value: "paid", label: "已付费" },
+    { value: "willing_refer", label: "愿推荐" },
   ],
 }
 
@@ -122,6 +129,11 @@ export function mergeOptions(payload: unknown): WorkbenchOptions {
       isBusinessCategory,
       FALLBACK_OPTIONS.business_categories,
     ),
+    business_result_options: Array.isArray(source.business_result_options)
+      && source.business_result_options.length > 0
+      && source.business_result_options.every(isOptionItem)
+      ? source.business_result_options
+      : FALLBACK_OPTIONS.business_result_options ?? [],
   }
 }
 

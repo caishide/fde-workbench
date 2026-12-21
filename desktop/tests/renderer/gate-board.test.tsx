@@ -619,3 +619,54 @@ it("B#30-A: 证据已换版项呈现警示 badge，未换版项与旧载荷（�
   )
   expect(screen.getByText("解决方案概要")).toBeVisible()
 })
+
+it("G9 业务结果必选：不选时预览按钮禁用，选定后随拍板请求提交并回显", async () => {
+  const user = userEvent.setup()
+  mocks.apiRequest.mockResolvedValue(
+    gateView({ gates: [decidableGate({ gate_key: "G9", revision: 7, business_result_required: true })] }),
+  )
+  render(<GateBoard projectId="gate-project" canManage />)
+
+  await user.click(await screen.findByRole("button", { name: "人工核验拍板" }))
+  await user.click(screen.getByRole("checkbox"))
+  const preview = screen.getByRole("button", { name: /预览拍板（接受 1\/1）/ })
+  expect(preview).toBeDisabled()
+
+  await user.selectOptions(screen.getByLabelText(/G9 业务结果/), "paid")
+  expect(preview).toBeEnabled()
+  await user.click(preview)
+  expect(decisionRequestBodies("G9")).toHaveLength(0)
+  expect(screen.getByText(/业务结果：已付费/)).toBeVisible()
+  await user.click(screen.getByRole("button", { name: "确认人工拍板" }))
+  await waitFor(() => expect(decisionRequestBodies("G9")).toHaveLength(1))
+  expect(decisionRequestBodies("G9")[0]).toMatchObject({
+    expected_revision: 7,
+    result: "pass",
+    business_result: "paid",
+  })
+})
+
+it("G9 判 fail 不要求业务结果：不选也能预览拍板", async () => {
+  const user = userEvent.setup()
+  mocks.apiRequest.mockResolvedValue(
+    gateView({ gates: [decidableGate({ gate_key: "G9", revision: 3, business_result_required: true })] }),
+  )
+  render(<GateBoard projectId="gate-project" canManage />)
+
+  await user.click(await screen.findByRole("button", { name: "人工核验拍板" }))
+  await user.selectOptions(screen.getByLabelText(/核验结论/), "fail")
+  const preview = screen.getByRole("button", { name: /预览拍板（接受 0\/1）/ })
+  expect(preview).toBeEnabled()
+  await user.click(preview)
+  await user.click(screen.getByRole("button", { name: "确认人工拍板" }))
+  await waitFor(() => expect(decisionRequestBodies("G9")).toHaveLength(1))
+  expect(decisionRequestBodies("G9")[0].business_result).toBeUndefined()
+})
+
+it("非 G9 门禁不出现业务结果选择（旧载荷无键照常渲染）", async () => {
+  mocks.apiRequest.mockResolvedValue(gateView({ gates: [decidableGate({ revision: 2 })] }))
+  render(<GateBoard projectId="gate-project" canManage />)
+
+  await userEvent.setup().click(await screen.findByRole("button", { name: "人工核验拍板" }))
+  expect(screen.queryByLabelText(/G9 业务结果/)).not.toBeInTheDocument()
+})

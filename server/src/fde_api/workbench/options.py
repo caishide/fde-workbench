@@ -46,6 +46,13 @@ SOW_OPTIONS: list[dict[str, str]] = [
     {"value": "d", "label": "D 陪跑（月付预付）"},
 ]
 
+# G9 业务结果（2026-12-02 P1 拍板 S3 / fde-158）：value 与 gate_service.BUSINESS_RESULTS 同源。
+BUSINESS_RESULT_OPTIONS: list[dict[str, str]] = [
+    {"value": "client_usable", "label": "客户可用"},
+    {"value": "paid", "label": "已付费"},
+    {"value": "willing_refer", "label": "愿推荐"},
+]
+
 # 业务阶段：value 沿用历史存库的**中文标签**（旧数据兼容，不改契约）；
 # key 是稳定标识，供前端按 key 引用而不依赖中文文案。
 BUSINESS_CATEGORIES: list[dict[str, str]] = [
@@ -96,6 +103,7 @@ def options_payload() -> dict[str, Any]:
         "c_handling_options": C_HANDLING_OPTIONS,
         "sow_options": SOW_OPTIONS,
         "business_categories": BUSINESS_CATEGORIES,
+        "business_result_options": BUSINESS_RESULT_OPTIONS,
         "dispatch_seat_shares": DISPATCH_SEAT_SHARES,
         "dispatch_scenario_types": DISPATCH_SCENARIO_TYPES,
         "dispatch_match_modes": DISPATCH_MATCH_MODES,
