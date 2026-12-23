@@ -12,6 +12,7 @@
 - 目标顺序：P0（Agent 成功率、业务效果计量）＞ P1（Harness Verification/Recovery、真实试点 OWNER 件）＞ P2（Ontology/连接器触发制）。
 - 最大风险：①P0-1 换档后仍可能 <80%（16GB 档位上限未证，需 OWNER 再拍板后手）；②P0-2 协议 Q1–Q3 未拍板前任何字段/计算设计都可能白做；③oracle/基线数值入库与 B#25「评测真相不入库」红线存在张力，字段设计须走指针+sha256 或 OWNER 拍板。
 - 状态：R1–R5 产出见 `对齐改造清单-2026-12-22.md`；`BLOCKED.md` 随交付（当前无阻塞项）。
-- 完成前校验（[实测]）：①文件指针解析 0 缺失（`server/tests/test_business_effect_metric.py` 为规划新文件，允许不存在）；②清单锚点核验通过（9 维 + R1–R5 节 + 现状/目标态/需改点/验收标准/优先级/依赖/风险 全在场）；③`ai_tool_loop.py` `verif`/`assert` 零命中复测成立；④临时校验脚本已删（工作树零残留）。
+- 完成前校验（[实测]）：①文件指针解析 0 缺失（`server/tests/test_business_effect_metric.py` 为规划新文件，允许不存在）；②清单锚点核验通过（9 维 + R1–R5 节 + 现状/目标态/需改点/验收标准/优先级/依赖/风险 全在场）；③`server/src/fde_api/control/ai_tool_loop.py` `verif`/`assert` 零命中复测成立；④临时校验脚本已删（工作树零残留）。
 - 过程事故登记：收尾阶段一次 PowerShell 写文件失误曾把本文件写空（未定义变量传入 WriteAllText），当场发现并按原内容恢复+补校验行——本行即为该事故留痕。
 - 终验（[实测]）：16 处 文件:行 锚点逐一对源全 PASS（含修正后 `workflows/dispatch.py:541=def _is_external_call`）；7 组关键数字归一化双源全 PASS（v2/两轮复测记录）；清单 3 处引用精度已修（executor.py:541→dispatch.py:541 定义位＋executor.py:104 导入位、ossie 行号 96–97、Wilson 区间补全）。
+- 收尾记录（2026-12-23）：分支 `docs/goal-align-2026-12-22` ← `fork/main` `5f797aa2`；首提交 `991796c8`（3 文件，+260 行，仅白名单 3 文件）；审查修正：协议 §6 Q1–Q3 与 v2 §6.2 归纳三问编号混用已分列、v2 转述不符已登记 `BLOCKED.md`、`_compensate_pass` 调用方表述已改精确。
