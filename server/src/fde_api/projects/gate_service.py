@@ -36,6 +36,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from fde_api.auth.models import User
 from fde_api.evidence.models import ProjectEvidence
 from fde_api.extensions import db
+from fde_api.projects.business_effect import BusinessEffectError, build_business_effect
 from fde_api.projects.events import record_event
 # M5-WP2③④：本体治理模块在装配期导入——模型（回执/契约两表）必须随模块
 # 加载注册进 Base.metadata（清单生成器/一致性检查依赖 metadata 完整），
@@ -441,6 +442,11 @@ def decide_gate(
             "business_result 必须是字符串（业务结果三选一）。",
             400,
         )
+    effect_metric_raw = payload.get("effect_metric")
+    if effect_metric_raw is not None and not isinstance(effect_metric_raw, dict):
+        raise GateServiceError(
+            "invalid_request", "effect_metric 必须是对象（业务效果量化块）。", 400
+        )
     note = _optional_note(payload)
 
     session = db.session()
@@ -554,6 +560,24 @@ def decide_gate(
                         400,
                     )
 
+            # 2026-12-23 OWNER 拍板（P0-2 最小实现，对齐改造清单 §二.A）：G9 量化
+            # 业务效果可选块——有则算 uplift_bounded、无 oracle 合法 insufficient_data、
+            # 不提交不定罪不阻断三选一。仅随 G9 pass/conditional_pass 提交
+            # （fail/其他门 400，镜像 business_result 闸）。数值原件不落库（B#25：
+            # 评测真相/参考解不入库）——build 只回计算结果与口径指针。
+            effect_columns: dict[str, Any] | None = None
+            if effect_metric_raw is not None:
+                if gate.gate_key != "G9" or result not in ("pass", "conditional_pass"):
+                    raise GateServiceError(
+                        "gate_business_effect_not_allowed",
+                        "effect_metric 仅随 G9 pass / conditional_pass 提交。",
+                        400,
+                    )
+                try:
+                    effect_columns = build_business_effect(effect_metric_raw)
+                except BusinessEffectError as error:
+                    raise GateServiceError("invalid_request", str(error), 400) from error
+
             # V3.3 M5-WP2：本体辅助校验（S-16 档位降级/D31 处置闸）。
             try:
                 ontology_eval = evaluate_gate_ontology(
@@ -630,6 +654,15 @@ def decide_gate(
             if business_result is not None:
                 gate.business_result = business_result
                 changes["business_result"] = business_result
+            if effect_columns is not None:
+                for column, value in effect_columns.items():
+                    setattr(gate, column, value)
+                changes["business_effect"] = {
+                    "status": effect_columns["effect_metric_status"],
+                    "uplift_bounded": effect_columns["effect_metric_json"].get(
+                        "uplift_bounded"
+                    ),
+                }
             gate.decided_at = datetime.now(timezone.utc)
             gate.decided_by_user_id = actor.id
             changes["decided_by_user_id"] = actor.id
@@ -1048,6 +1081,22 @@ def _serialize_gate(
         "business_result": gate.business_result,
         "business_result_required": bool(
             template.get("business_result_required") if template else False
+        ),
+        # 2026-12-23 P0-2：G9 量化业务效果投影（旧行 NULL → null；不回显数值
+        # 原件——库里本就不存，比率与口径指针只读呈现）。
+        "business_effect": (
+            {
+                "status": gate.effect_metric_status,
+                "uplift_bounded": (gate.effect_metric_json or {}).get("uplift_bounded"),
+                "uplift_pass_line_met": (gate.effect_metric_json or {}).get(
+                    "uplift_pass_line_met"
+                ),
+                "oracle_uri": gate.effect_oracle_uri,
+                "oracle_sha256": gate.effect_oracle_sha256,
+                "window_note": gate.effect_window_note,
+            }
+            if gate.effect_metric_status is not None
+            else None
         ),
         # 提交证据与人工裁定共用门禁行版本，与语法代际 lifecycle_version 分离。
         "revision": gate.version,

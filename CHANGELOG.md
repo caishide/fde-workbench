@@ -2,6 +2,14 @@
 
 本文件记录 FDE Workbench 开源版本的主要变化。版本号遵循语义化版本规范；首次公开源码版本为 `v0.1.0`。
 
+## [未发布] — G9 业务效果计量最小实现（P0-2，2026-12-23）
+
+- **拍板**：OWNER 2026-12-23「待拍板都按建议处理」；协议 v0 Q1–Q3 通过。按建议落最小实现，试点启动仍受「首单首个回应」现场闸约束。
+- **计算**：`projects/business_effect.py` 机械实现协议 §1 的 uplift 公式、截断、事故封顶、span=0 与 `insufficient_data`；PASS 线 0.8 只作为参考判定位输出，待真实试点数据校准，不成为新门禁阈值、不改 300 秒预算。
+- **G9 接线**：`gate_service.decide_gate` 支持可选 `effect_metric` 块；有完整 KPI + oracle 指针/sha256 + `simulation|live` 口径则计算并存结果；缺 KPI/oracle 合法 `insufficient_data`，不阻断既有业务结果三选一；malformed 输入 fail-closed 400。数值原件不落库（B#25），只存归一结果、oracle 指针/指纹与窗口说明。
+- **存储/文案**：迁移 `e2a9c4f6b8d1` 在 `gates` 增 5 个可空量化列＋状态 CHECK（接 `c7f1e4a9b2d6`，存量零回填）；G9 seed exit_condition、协议 v0 状态行与本节同步。`effect_metric_json` 记录引擎版本/口径/事故与计算结果；不伪造 Q1–Q3 尚未由现场校准的最终验收判据。
+- **测试**：新增 `server/tests/test_business_effect_metric.py`，覆盖纯算分纪律、malformed fail-closed、G9 成功/`insufficient_data`/未提交不阻断、非 G9 与 fail 拒绝、数值原件不落库/不回显及事件审计。
+
 ## [未发布] — 对标评估落码：G9「业务结果」必填三选一＋本体候选技能 v1.2（2026-12-21）
 
 - **依据**：2026-12-02 P1 拍板（S3 / fde-158）「G9 上线门验收增业务结果必填项」＋《架构对标评估-FDE-ontology-vs-六层交付体系-2026-12-21》P1-2 / P1-3。

@@ -216,7 +216,7 @@
       "gate_key": "G9",
       "gate_name": "上线门",
       "node_key": "S10",
-      "exit_condition": "Pilot→Production 子检查五项 + 验收线达成 ≔ uplift_bounded ≥ 0.8 ∧ incidents = ∅ ∧ 三锚四反例全过（机器可算化，B#21；无 oracle → insufficient_data 不得出分——口径=docs/architecture/交付效果评测协议-v0.md §1/§3/§5）+ 回滚演练过 + 客户侧独立跑通 + 成本护栏在位",
+      "exit_condition": "Pilot→Production 子检查五项 + 验收线达成 ≔ uplift_bounded ≥ 0.8 ∧ incidents = ∅ ∧ 三锚四反例全过（机器可算化，B#21；无 oracle → insufficient_data 不得出分——口径=docs/architecture/交付效果评测协议-v0.md §1/§3/§5）+ 回滚演练过 + 客户侧独立跑通 + 成本护栏在位；量化实现=decide 提交面可选 effect_metric 块（2026-12-23 OWNER 拍板 P0-2 落码：有则算 / 无 oracle=insufficient_data / 未提交不定罪不阻断三选一）",
       "evidence_checklist": [
         "生产环境",
         "Runbook",
