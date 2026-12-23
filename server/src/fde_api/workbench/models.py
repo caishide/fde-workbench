@@ -597,6 +597,13 @@ class Gate(Base, TimestampMixin, VersionedMixin):
             "business_result IN ('client_usable', 'paid', 'willing_refer')",
             name="ck_gates_business_result",
         ),
+        # 2026-12-23 OWNER 拍板（P0-2 最小实现）：业务效果计算结果闭集
+        # （可空=历史行/未提交量化块；服务层闸在 decide_gate）
+        CheckConstraint(
+            "effect_metric_status IS NULL OR "
+            "effect_metric_status IN ('scored', 'insufficient_data')",
+            name="ck_gates_effect_metric_status",
+        ),
         Index("ix_gates_project_id", "project_id"),
     )
 
@@ -657,6 +664,15 @@ class Gate(Base, TimestampMixin, VersionedMixin):
     # （客户可用 / 已付费 / 愿推荐）。可空列——历史已过门行/非 G9 行 NULL（读时
     # 兼容）；必填校验在 gate_service.decide_gate（G9 的 pass/conditional_pass）。
     business_result: Mapped[str | None] = mapped_column(String(20))
+    # ---- 2026-12-23 OWNER 拍板（对齐改造清单 §二.A / 协议 v0 Q1–Q3 通过）：
+    # G9 业务效果量化最小实现（P0-2）。数值原件（kpi/基线/oracle）不落库——
+    # 只存计算结果（归一比率）与口径指针（B#25：评测真相/参考解不入库，原件走
+    # project_evidence 证据链）；未提交量化块的历史行全 NULL（读时兼容）。
+    effect_oracle_uri: Mapped[str | None] = mapped_column(String(500))
+    effect_oracle_sha256: Mapped[str | None] = mapped_column(String(64))
+    effect_window_note: Mapped[str | None] = mapped_column(String(200))
+    effect_metric_status: Mapped[str | None] = mapped_column(String(20))
+    effect_metric_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
     project: Mapped[Project] = relationship(back_populates="gates")
 
