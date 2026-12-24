@@ -169,5 +169,5 @@ python -m pytest tests/test_af1_eval_panel.py -k "dev_set or acceptance_set" -q
 
 ## 七、状态
 
-- 更新日期：2026-12-24 ｜ 状态：**P0-1 在线模型档（MiniMax-M3.1-Flash @ Skill v1.3）42/42 完成：27/42＝64.3%，acceptance 19/24＝79.2% < 80% → FAIL 诚实出口；待 P1 拍板下一步与 PR #665 终态**
+- 更新日期：2026-12-24 ｜ 状态：**P0-1 在线模型档（MiniMax-M3.1-Flash @ Skill v1.3）42/42 完成：27/42＝64.3%，acceptance 19/24＝79.2% < 80% → FAIL 诚实出口；P1 拍板 D8–D10：P0-1 CLOSED-FAIL-exit、PR #665 关闭、残余失败面登记转后续线**
 - 复现：按 §二 命令；产物目录 `D:/test/af1-eval-runs/2026-12-24-minimax-m31-flash-skill13/`（本地归档，未入仓）
