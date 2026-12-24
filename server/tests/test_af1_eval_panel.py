@@ -50,8 +50,11 @@ from fde_api.integrations.ontology_client import OntologyClient, build_context_h
 from fde_api.workbench.models import Project
 
 from test_af1_live_demo import (
+    EVAL_PROVIDER,
     OLLAMA_BASE,
     OLLAMA_MODEL,
+    ONLINE_API_KEY,
+    ONLINE_BASE_URL,
     _require_ollama,
     live_ontology_service,  # noqa: F401  (fixture 供给方)
 )
@@ -308,7 +311,12 @@ def eval_env(
     assert project_row is not None and project_row.org_id is not None
     org_id = project_row.org_id
 
-    serving_base = _eval_serving_base()
+    if EVAL_PROVIDER == "minimax":
+        serving_base = ONLINE_BASE_URL
+        bridge = None
+    else:
+        serving_base = _eval_serving_base()
+        bridge = _BRIDGE
 
     callspec = getattr(request.node, "callspec", None)
     task_id = str(callspec.params.get("task_id") or "") if callspec else ""
@@ -341,8 +349,14 @@ def eval_env(
     monkeypatch.setattr(settings, "ontology_signing_key", SecretStr(live_ontology_service["signing_key"]), raising=False)
     # serving 面＝本地翻译桥（兼容形入，原生形出，think=False 显式抑制——
     # 矩阵实证兼容面直连不可靠，见 _OllamaBridge 类注）
-    monkeypatch.setattr(settings, "ai_selfhosted_base_url", f"{serving_base}/v1", raising=False)
-    monkeypatch.setattr(settings, "ai_selfhosted_model", OLLAMA_MODEL, raising=False)
+    if EVAL_PROVIDER == "minimax":
+        # minimax 档：清空 selfhosted 让 resolve_model_preference 落到
+        # deepseek_* fallback（.env 已指向 MiniMax），bridge 为 None
+        monkeypatch.setattr(settings, "ai_selfhosted_base_url", "", raising=False)
+        monkeypatch.setattr(settings, "ai_selfhosted_model", "", raising=False)
+    else:
+        monkeypatch.setattr(settings, "ai_selfhosted_base_url", f"{serving_base}/v1", raising=False)
+        monkeypatch.setattr(settings, "ai_selfhosted_model", OLLAMA_MODEL, raising=False)
 
     yield {
         "project_id": project["id"],
@@ -355,7 +369,7 @@ def eval_env(
         "db_session": db_session,
         "scene_spec": scene_spec,
         "serving_base": serving_base,
-        "bridge": _BRIDGE,
+        "bridge": bridge,
     }
 
 
@@ -429,9 +443,10 @@ def _serving_probe(base_url: str | None = None) -> dict[str, Any]:
     started = time.monotonic()
     origin = f"{base_url or OLLAMA_BASE}/v1/chat/completions"
     try:
+        auth_token = ONLINE_API_KEY if EVAL_PROVIDER == "minimax" else "ollama"
         resp = requests.post(
             origin,
-            headers={"Authorization": "Bearer ollama", "Content-Type": "application/json"},
+            headers={"Authorization": f"Bearer {auth_token}", "Content-Type": "application/json"},
             json={"model": OLLAMA_MODEL,
                   "messages": [{"role": "user", "content": "只回复两个字：在线"}],
                   "max_tokens": 8},
@@ -1026,7 +1041,11 @@ def _run_one_eval_run_with_material(
                 **_candidate_evidence_asserts(material, dry_calls),
             },
             "serving_config": {
-                "serving_face": "openai→native bridge (think=false, num_ctx=16384, manual tool-calling)",
+                "serving_face": (
+                "minimax-direct (OpenAI-compatible, no bridge)"
+                if EVAL_PROVIDER == "minimax"
+                else "openai→native bridge (think=false, num_ctx=16384, manual tool-calling)"
+            ),
                 "resolved_base_url": resolved["base_url"],
                 "max_tokens": 16384,
                 "max_tool_rounds": max_tool_rounds,

@@ -27,6 +27,14 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from dotenv import load_dotenv
+
+# P0-1 在线模型档：自动加载 server/.env（P1 填 FDE_AF1_DEEPSEEK_API_KEY 等；
+# override=False 让 shell export 优先，便于临时覆盖）。python-dotenv 为
+# pydantic-settings 的传递依赖，测试环境已在。
+SERVER_ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(SERVER_ROOT / ".env", override=False)
+
 import pytest
 import requests
 from pydantic import SecretStr
@@ -42,9 +50,23 @@ from test_gates_api import admin_client, gate_project  # noqa: F401  (fixture �
 
 # FDE_AF1_OLLAMA_BASE 可覆盖（WP5 仪器层连通性配置，2026-11-19：WSL NAT 模式
 # 下 Windows→WSL localhost 转发不可用，评测运行经 WSL IP 直连本机 Ollama；
+# P0-1 在线模型档（2026-12-24 P1 拍板 D5 改选 MiniMax-M3.1-Flash）：
+# - 默认 ollama 走本地模型（既有口径）
+# - minimax 档：复用 .env 里已配置的 FDE_DEEPSEEK_* 槽位（deepseek_ 槽位按
+#   ``model_preferences.py`` 注释可指向任意 OpenAI 兼容厂商，P1 已填 MiniMax
+#   Token Plan；模型名读 ``FDE_DEEPSEEK_INDUSTRY_TEMPLATE_MODEL``）
+EVAL_PROVIDER = os.environ.get("FDE_AF1_EVAL_PROVIDER", "ollama").strip().lower()
+ONLINE_BASE_URL = os.environ.get("FDE_DEEPSEEK_BASE_URL", "").strip()
+ONLINE_API_KEY = os.environ.get("FDE_DEEPSEEK_API_KEY", "").strip()
+ONLINE_MODEL = os.environ.get("FDE_DEEPSEEK_INDUSTRY_TEMPLATE_MODEL", "").strip()
+
 # 默认值=AF1 冻结配置不变——本行只增覆盖通道，不改任何运行语义）。
 OLLAMA_BASE = os.environ.get("FDE_AF1_OLLAMA_BASE", "http://127.0.0.1:11434")
-OLLAMA_MODEL = "qwen3:14b"
+# P0-1 模型档（D1 批准换 30B；D5 改选 MiniMax-M3.1-Flash，走 FDE_DEEPSEEK_* 槽位）
+if EVAL_PROVIDER == "minimax":
+    OLLAMA_MODEL = ONLINE_MODEL or "MiniMax-M3.1-Flash"
+else:
+    OLLAMA_MODEL = "qwen3:30b-a3b"
 DEMO_ACTOR = "af1-demo-agent"
 DEMO_PROJECT_REF = "af1-demo-project"
 
@@ -206,14 +228,41 @@ def _seed_published_version(live: dict[str, Any], org_id: str) -> tuple[str, str
 
 
 def _require_ollama() -> None:
+    """分派模型 provider 连通性检查（ollama 本地 / minimax 在线）。"""
+    if EVAL_PROVIDER == "minimax":
+        if not ONLINE_API_KEY:
+            pytest.fail(
+                "FDE_AF1_EVAL_PROVIDER=minimax 需要 server/.env 里配置"
+                " FDE_DEEPSEEK_API_KEY（P1 已填 MiniMax Token Plan）"
+            )
+        if not ONLINE_BASE_URL:
+            pytest.fail(
+                "FDE_AF1_EVAL_PROVIDER=minimax 需要 server/.env 里配置"
+                " FDE_DEEPSEEK_BASE_URL（P1 已填 api.minimaxi.com）"
+            )
+        try:
+            resp = requests.get(
+                f"{ONLINE_BASE_URL}/models",
+                headers={"Authorization": f"Bearer {ONLINE_API_KEY}"},
+                timeout=10,
+            )
+            payload = resp.json()
+        except (requests.ConnectionError, ValueError) as error:
+            pytest.fail(
+                f"FDE_AF1_EVAL_PROVIDER=minimax 需要 MiniMax 可达"
+                f"（{ONLINE_BASE_URL}）：{error!r}"
+            )
+        names = [str(item.get("id") or "") for item in payload.get("data", [])]
+        assert OLLAMA_MODEL in names, f"MiniMax 缺 {OLLAMA_MODEL}，可用{names}"
+        return
     try:
         payload = requests.get(f"{OLLAMA_BASE}/v1/models", timeout=5).json()
     except (requests.ConnectionError, ValueError) as error:
-        pytest.fail(f"FDE_AF1_LIVE_DEMO=1 但本机 Ollama 不可达（{OLLAMA_BASE}）：{error!r}")
+        pytest.fail(f"FDE_AF1_LIVE_DEMO=1 需要 Ollama 可达（{OLLAMA_BASE}）：{error!r}")
     names = [
         str(item.get("id") or item.get("name") or "") for item in payload.get("data", [])
     ]
-    assert OLLAMA_MODEL in names, f"Ollama 缺 {OLLAMA_MODEL}（现有：{names}）"
+    assert OLLAMA_MODEL in names, f"Ollama 缺 {OLLAMA_MODEL}（可用{names}）"
 
 
 def test_live_failure_then_correction_demo(
@@ -252,8 +301,14 @@ def test_live_failure_then_correction_demo(
         settings, "ontology_api_key", SecretStr(live_ontology_service["api_key"]), raising=False)
     monkeypatch.setattr(
         settings, "ontology_signing_key", SecretStr(live_ontology_service["signing_key"]), raising=False)
-    monkeypatch.setattr(settings, "ai_selfhosted_base_url", f"{OLLAMA_BASE}/v1", raising=False)
-    monkeypatch.setattr(settings, "ai_selfhosted_model", OLLAMA_MODEL, raising=False)
+    if EVAL_PROVIDER == "minimax":
+        # minimax 档：清空 selfhosted 让 resolve_model_preference 落到
+        # deepseek_* fallback（.env 里已指向 MiniMax），不覆写 deepseek_*
+        monkeypatch.setattr(settings, "ai_selfhosted_base_url", "", raising=False)
+        monkeypatch.setattr(settings, "ai_selfhosted_model", "", raising=False)
+    else:
+        monkeypatch.setattr(settings, "ai_selfhosted_base_url", f"{OLLAMA_BASE}/v1", raising=False)
+        monkeypatch.setattr(settings, "ai_selfhosted_model", OLLAMA_MODEL, raising=False)
 
     # S-13 spy（M4 同款）：包真方法只记录，HTTP 照发——记录里是真服务响应
     dry_calls: list[dict[str, Any]] = []
