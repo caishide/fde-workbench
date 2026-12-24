@@ -50,11 +50,11 @@ from fde_api.integrations.ontology_client import OntologyClient, build_context_h
 from fde_api.workbench.models import Project
 
 from test_af1_live_demo import (
-    DEEPSEEK_API_KEY,
-    DEEPSEEK_BASE_URL,
     EVAL_PROVIDER,
     OLLAMA_BASE,
     OLLAMA_MODEL,
+    ONLINE_API_KEY,
+    ONLINE_BASE_URL,
     _require_ollama,
     live_ontology_service,  # noqa: F401  (fixture 供给方)
 )
@@ -311,8 +311,8 @@ def eval_env(
     assert project_row is not None and project_row.org_id is not None
     org_id = project_row.org_id
 
-    if EVAL_PROVIDER == "deepseek":
-        serving_base = DEEPSEEK_BASE_URL
+    if EVAL_PROVIDER == "minimax":
+        serving_base = ONLINE_BASE_URL
         bridge = None
     else:
         serving_base = _eval_serving_base()
@@ -349,13 +349,11 @@ def eval_env(
     monkeypatch.setattr(settings, "ontology_signing_key", SecretStr(live_ontology_service["signing_key"]), raising=False)
     # serving 面＝本地翻译桥（兼容形入，原生形出，think=False 显式抑制——
     # 矩阵实证兼容面直连不可靠，见 _OllamaBridge 类注）
-    if EVAL_PROVIDER == "deepseek":
-        # 走 deepseek_* 槽位；bridge 为 None，OpenAI 兼容直连
+    if EVAL_PROVIDER == "minimax":
+        # minimax 档：清空 selfhosted 让 resolve_model_preference 落到
+        # deepseek_* fallback（.env 已指向 MiniMax），bridge 为 None
         monkeypatch.setattr(settings, "ai_selfhosted_base_url", "", raising=False)
         monkeypatch.setattr(settings, "ai_selfhosted_model", "", raising=False)
-        monkeypatch.setattr(settings, "deepseek_api_key", SecretStr(DEEPSEEK_API_KEY), raising=False)
-        monkeypatch.setattr(settings, "deepseek_base_url", DEEPSEEK_BASE_URL, raising=False)
-        monkeypatch.setattr(settings, "deepseek_industry_template_model", OLLAMA_MODEL, raising=False)
     else:
         monkeypatch.setattr(settings, "ai_selfhosted_base_url", f"{serving_base}/v1", raising=False)
         monkeypatch.setattr(settings, "ai_selfhosted_model", OLLAMA_MODEL, raising=False)
@@ -445,7 +443,7 @@ def _serving_probe(base_url: str | None = None) -> dict[str, Any]:
     started = time.monotonic()
     origin = f"{base_url or OLLAMA_BASE}/v1/chat/completions"
     try:
-        auth_token = DEEPSEEK_API_KEY if EVAL_PROVIDER == "deepseek" else "ollama"
+        auth_token = ONLINE_API_KEY if EVAL_PROVIDER == "minimax" else "ollama"
         resp = requests.post(
             origin,
             headers={"Authorization": f"Bearer {auth_token}", "Content-Type": "application/json"},
@@ -1044,8 +1042,8 @@ def _run_one_eval_run_with_material(
             },
             "serving_config": {
                 "serving_face": (
-                "deepseek-direct (OpenAI-compatible, no bridge)"
-                if EVAL_PROVIDER == "deepseek"
+                "minimax-direct (OpenAI-compatible, no bridge)"
+                if EVAL_PROVIDER == "minimax"
                 else "openai→native bridge (think=false, num_ctx=16384, manual tool-calling)"
             ),
                 "resolved_base_url": resolved["base_url"],
