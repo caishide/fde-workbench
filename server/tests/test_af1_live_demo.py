@@ -27,6 +27,14 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from dotenv import load_dotenv
+
+# P0-1 在线模型档：自动加载 server/.env（P1 填 FDE_AF1_DEEPSEEK_API_KEY 等；
+# override=False 让 shell export 优先，便于临时覆盖）。python-dotenv 为
+# pydantic-settings 的传递依赖，测试环境已在。
+SERVER_ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(SERVER_ROOT / ".env", override=False)
+
 import pytest
 import requests
 from pydantic import SecretStr
