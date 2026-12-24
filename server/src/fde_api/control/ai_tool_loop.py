@@ -354,6 +354,30 @@ def direct_tool_completion(
     if rounds_limit < 1:
         raise ValueError("max_tool_rounds must be >= 1")
 
+    def _post_provider(request_body: dict[str, Any]) -> dict[str, Any]:
+        try:
+            response = http.post(f"{base_url}/chat/completions", headers=headers,
+                                 json=request_body, timeout=timeout_seconds,
+                                 allow_redirects=not private_context)
+        except requests.Timeout as error:
+            raise DSHRuntimeError("ai_timeout", "AI 请求超时，请稍后重试。", retryable=True) from error
+        except requests.RequestException as error:
+            raise DSHRuntimeError("ai_unavailable", "暂时无法连接 AI 服务。", retryable=True) from error
+
+        if private_context:
+            _reject_private_redirect(response)
+        if response.status_code == 429:
+            raise DSHRuntimeError("ai_rate_limited", "AI 服务额度或频率受限，请稍后重试。", retryable=True)
+        if response.status_code in (401, 403):
+            raise DSHRuntimeError("ai_authentication_failed", "AI 服务认证失败，请检查 API Key。", retryable=False)
+        if response.status_code >= 400:
+            raise DSHRuntimeError("ai_unavailable", "AI 服务返回错误，请稍后重试。",
+                                  retryable=response.status_code >= 500)
+        try:
+            return response.json()
+        except ValueError as error:
+            raise DSHRuntimeError("ai_output_invalid", "AI 服务未返回有效结果。", retryable=True) from error
+
     with db.session() as db_session:
         for round_index in range(rounds_limit + 1):
             body: dict[str, Any] = {
@@ -364,49 +388,51 @@ def direct_tool_completion(
             if definitions and not manual_mode:
                 body["tools"] = definitions
                 body["tool_choice"] = "auto"
-            try:
-                response = http.post(f"{base_url}/chat/completions", headers=headers,
-                                     json=body, timeout=timeout_seconds,
-                                     allow_redirects=not private_context)
-            except requests.Timeout as error:
-                raise DSHRuntimeError("ai_timeout", "AI 请求超时，请稍后重试。", retryable=True) from error
-            except requests.RequestException as error:
-                raise DSHRuntimeError("ai_unavailable", "暂时无法连接 AI 服务。", retryable=True) from error
-
-            if private_context:
-                _reject_private_redirect(response)
-            if response.status_code == 429:
-                raise DSHRuntimeError("ai_rate_limited", "AI 服务额度或频率受限，请稍后重试。", retryable=True)
-            if response.status_code in (401, 403):
-                raise DSHRuntimeError("ai_authentication_failed", "AI 服务认证失败，请检查 API Key。", retryable=False)
-            if response.status_code >= 400:
-                raise DSHRuntimeError("ai_unavailable", "AI 服务返回错误，请稍后重试。",
-                                      retryable=response.status_code >= 500)
-            try:
-                payload = response.json()
-            except ValueError as error:
-                raise DSHRuntimeError("ai_output_invalid", "AI 服务未返回有效结果。", retryable=True) from error
-
-            choice = (payload.get("choices") or [{}])[0]
-            message = choice.get("message") or {}
-            content = message.get("content")
-            tool_calls = message.get("tool_calls") or []
-            if manual_mode and isinstance(content, str) and "<tool_call>" in content:
-                # 手动档响应解析：<tool_call> 文本块 → 兼容形 tool_calls
-                # （tolerant 链；解析失败保留原文走文本终答——破损可见计入测量）
-                parsed_calls, residue = manual_tool_call.parse_tool_call_blocks(content)
-                if parsed_calls:
-                    tool_calls = parsed_calls
-                    content = residue
-            usage = payload.get("usage")
-            if isinstance(usage, dict):
-                usage_calls.append({
-                    "model": model_name,
-                    "input_tokens": int(usage.get("prompt_tokens") or 0),
-                    "output_tokens": int(usage.get("completion_tokens") or 0),
-                    "cache_read_tokens": 0,
-                    "cache_write_tokens": 0,
-                })
+            payload = _post_provider(body)
+            for _attempt in range(2):
+                choice = (payload.get("choices") or [{}])[0]
+                message = choice.get("message") or {}
+                content = message.get("content")
+                tool_calls = message.get("tool_calls") or []
+                if manual_mode and isinstance(content, str) and "<tool_call>" in content:
+                    # 手动档响应解析：<tool_call> 文本块 → 兼容形 tool_calls
+                    # （tolerant 链；解析失败保留原文走文本终答——破损可见计入测量）
+                    parsed_calls, residue = manual_tool_call.parse_tool_call_blocks(content)
+                    if parsed_calls:
+                        tool_calls = parsed_calls
+                        content = residue
+                usage = payload.get("usage")
+                truncated = False
+                if isinstance(usage, dict):
+                    completion_tokens = int(usage.get("completion_tokens") or 0)
+                    truncated = (
+                        choice.get("finish_reason") == "length"
+                        or (max_tokens > 0 and completion_tokens >= max_tokens)
+                    )
+                    usage_entry: dict[str, Any] = {
+                        "model": model_name,
+                        "input_tokens": int(usage.get("prompt_tokens") or 0),
+                        "output_tokens": completion_tokens,
+                        "cache_read_tokens": 0,
+                        "cache_write_tokens": 0,
+                    }
+                    if truncated:
+                        usage_entry["truncated"] = True
+                        if choice.get("finish_reason") is not None:
+                            usage_entry["finish_reason"] = choice.get("finish_reason")
+                    usage_calls.append(usage_entry)
+                if (
+                    _attempt == 0
+                    and truncated
+                    and not tool_calls
+                    and not (isinstance(content, str) and content.strip())
+                ):
+                    # D12（2026-12-24 P1 拍板）：推理模型（如 MiniMax adaptive thinking）
+                    # 可把 max_tokens 全花在思考上 → 空 content + 空 tool_calls。同请求
+                    # 重试一次（仅此场景、至多一次）；重试后仍空则按既有哨兵文案终答。
+                    payload = _post_provider(body)
+                    continue
+                break
 
             if not tool_calls:
                 text = content if isinstance(content, str) else ""

@@ -1404,3 +1404,69 @@ def test_manual_tool_format_instruction_lists_tools_without_inline_json():
     assert "ontology_dry_validate" in text and "<tool_call>" in text
     assert "参数(类型):" in text  # 类型提示随列（v3 作废根因修复）
     assert "array of object" in text
+
+
+# --- D12 截断空响应单次重试（2026-12-24 P1 拍板） ----------------------------
+
+
+def truncated_empty_response(completion_tokens=16384):
+    """推理模型把 max_tokens 全花在思考上：无 content、无 tool_calls、触顶截断。"""
+    return FakeResponse(200, {
+        "choices": [{"message": {"content": None}, "finish_reason": "length"}],
+        "usage": {"prompt_tokens": 3000, "completion_tokens": completion_tokens},
+    })
+
+
+def test_tool_loop_retries_once_when_response_is_truncated_empty(app, db_session, ai_user, monkeypatch):
+    """截断空响应（无 content 无 tool_calls 且 output_tokens 触达 max_tokens）→ 同请求重试一次。"""
+    from fde_api.control import ai_tool_loop
+
+    monkeypatch.setattr(ai_tool_loop, "call_tool", lambda session, **kwargs: {"items": []})
+    session = FakeSession([
+        truncated_empty_response(),
+        tool_call_response("project_list", {}, call_id="call-1"),
+        final_response("最终结论。"),
+    ])
+
+    text, usage, trace = direct_tool_completion(
+        model=provider_model(), prompt="列项目", user=ai_user, project_id=None,
+        execution_id="exec-truncated-retry", session=session)
+
+    assert text == "最终结论。"
+    assert len(session.calls) == 3
+    assert session.calls[0][1]["json"] == session.calls[1][1]["json"]  # 同请求重试
+    assert [t["tool"] for t in trace] == ["project_list"]
+    assert len(usage["calls"]) == 3
+    assert usage["calls"][0].get("truncated") is True
+    assert "truncated" not in usage["calls"][1]
+
+
+def test_tool_loop_retries_truncated_empty_at_most_once(app, db_session, ai_user):
+    """重试后仍是截断空响应 → 不再重试，返回既有哨兵文案（不无限重试）。"""
+    session = FakeSession([truncated_empty_response(), truncated_empty_response()])
+
+    text, usage, trace = direct_tool_completion(
+        model=provider_model(), prompt="列项目", user=ai_user, project_id=None,
+        execution_id="exec-truncated-twice", session=session)
+
+    assert text == "AI 服务未返回有效结果。"
+    assert len(session.calls) == 2
+    assert len(usage["calls"]) == 2
+    assert trace == []
+
+
+def test_tool_loop_does_not_retry_when_truncated_response_has_content(app, db_session, ai_user):
+    """截断但有正文 → 不重试，按正文终答（只对空响应用重试）。"""
+    truncated_with_text = FakeResponse(200, {
+        "choices": [{"message": {"content": "部分结果"}, "finish_reason": "length"}],
+        "usage": {"prompt_tokens": 100, "completion_tokens": 16384},
+    })
+    session = FakeSession([truncated_with_text])
+
+    text, usage, _trace = direct_tool_completion(
+        model=provider_model(), prompt="列项目", user=ai_user, project_id=None,
+        execution_id="exec-truncated-content", session=session)
+
+    assert text == "部分结果"
+    assert len(session.calls) == 1
+    assert usage["calls"][0].get("truncated") is True
