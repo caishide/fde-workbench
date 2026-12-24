@@ -23,6 +23,7 @@ from fde_api.workflows.constants import (
 )
 from fde_api.workflows.dag_utils import _when_truthy
 from fde_api.workflows.models import WorkflowNodeRun, WorkflowRun
+from fde_api.workflows.reconciliation import emit_reconciliation_needed
 from fde_api.workflows.settlement import _settle_run, _skip_node
 
 if TYPE_CHECKING:
@@ -41,6 +42,7 @@ def _fail_run_if_hops_exceeded(run_id: str) -> None:
         run.status = "failed"
         run.error = f"hops_exceeded:重投代际超上限（{MAX_RUN_HOPS}），熔断。"
         run.finished_at = utcnow()
+        emit_reconciliation_needed(session, run)
 
 
 def _fail_run_on_worker_loss(session: Session, job: BackgroundJob) -> None:
@@ -60,6 +62,8 @@ def _fail_run_on_worker_loss(session: Session, job: BackgroundJob) -> None:
         if node.status == "running":
             node.status = "failed"
             node.error = "worker_lost"
+    # P-H3a：worker 丢失收口时同样为已成功的外呼写节点落对账事件。
+    emit_reconciliation_needed(session, run)
 
 
 def _recover_interrupted(run_id: str) -> None:

@@ -376,6 +376,10 @@ def cancel_run(*, actor: User, project_id: str, run_id: str) -> dict[str, Any]:
             if node.status not in TERMINAL_NODE_STATUSES:
                 node.status = "cancelled"
         record_event(session, actor, "workflow_run_cancelled", run, {"run_id": run.id})
+        # P-H3a：取消收口时为已成功的外呼写节点落对账事件（不自动补偿）。
+        from fde_api.workflows.reconciliation import emit_reconciliation_needed
+
+        emit_reconciliation_needed(session, run)
         return {"run": serialize_run(run, nodes), "cancelled": True}
 
 
