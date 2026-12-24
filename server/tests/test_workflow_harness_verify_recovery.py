@@ -67,6 +67,12 @@ def _events(db_session: Session, run_id: str) -> list[OperationEvent]:
     )
 
 
+def _run_status(db_session: Session, run_id: str) -> str:
+    run = db_session.get(WorkflowRun, run_id)
+    assert run is not None
+    return run.status
+
+
 def _event_types(db_session: Session, run_id: str) -> list[str]:
     return [event.event_type for event in _events(db_session, run_id)]
 
@@ -241,7 +247,7 @@ def test_verify_pass_lets_node_succeed_and_downstream_run(
     nodes = _node_map(db_session, run.id)
     assert nodes["draft"].status == "succeeded"
     assert nodes["publish"].status == "succeeded"
-    assert db_session.get(WorkflowRun, run.id).status == "succeeded"
+    assert _run_status(db_session, run.id) == "succeeded"
     assert len(dv_calls) == 1
     assert dv_calls[0]["actor_id"] == leader.id
     assert dv_calls[0]["project_id"] == project.id
@@ -286,7 +292,7 @@ def test_verify_verdict_not_pass_fails_node_without_consuming_retries(
     assert nodes["draft"].status == "failed"
     assert nodes["draft"].attempt == 1
     assert nodes["publish"].status == "skipped"
-    assert db_session.get(WorkflowRun, run.id).status == "failed"
+    assert _run_status(db_session, run.id) == "failed"
     assert len(api_calls) == 1, "verify 失败不得重试或再次派发 call"
     assert len(dv_calls) == 1
     events = [e for e in _events(db_session, run.id) if e.event_type == "workflow_node_verify_failed"]
@@ -319,7 +325,7 @@ def test_verify_missing_proposed_json_fails_closed(
     run_workflow_run(run.id)
     db_session.expire_all()
     assert _node_map(db_session, run.id)["draft"].status == "failed"
-    assert db_session.get(WorkflowRun, run.id).status == "failed"
+    assert _run_status(db_session, run.id) == "failed"
     assert len(dv_calls) == 0, "缺少 proposed_json 时不得调用预检"
     events = [e for e in _events(db_session, run.id) if e.event_type == "workflow_node_verify_failed"]
     assert len(events) == 1
@@ -400,7 +406,7 @@ def test_node_without_verify_keeps_existing_behavior(
     run_workflow_run(run.id)
     db_session.expire_all()
     assert _node_map(db_session, run.id)["draft"].status == "succeeded"
-    assert db_session.get(WorkflowRun, run.id).status == "succeeded"
+    assert _run_status(db_session, run.id) == "succeeded"
     assert len(dv_calls) == 0
 
 
@@ -444,7 +450,7 @@ def test_failed_run_emits_reconciliation_needed_for_succeeded_write_call_only(
     assert nodes["gather"].status == "succeeded"
     assert nodes["ship"].status == "succeeded"
     assert nodes["deliver"].status == "failed"
-    assert db_session.get(WorkflowRun, run.id).status == "failed"
+    assert _run_status(db_session, run.id) == "failed"
 
     events = _events(db_session, run.id)
     types = [event.event_type for event in events]
@@ -532,5 +538,5 @@ def test_failed_run_with_only_read_nodes_emits_no_reconciliation_event(
     assert created
     run_workflow_run(run.id)
     db_session.expire_all()
-    assert db_session.get(WorkflowRun, run.id).status == "failed"
+    assert _run_status(db_session, run.id) == "failed"
     assert "workflow_node_reconciliation_needed" not in _event_types(db_session, run.id)
