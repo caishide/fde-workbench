@@ -42,9 +42,20 @@ from test_gates_api import admin_client, gate_project  # noqa: F401  (fixture �
 
 # FDE_AF1_OLLAMA_BASE 可覆盖（WP5 仪器层连通性配置，2026-11-19：WSL NAT 模式
 # 下 Windows→WSL localhost 转发不可用，评测运行经 WSL IP 直连本机 Ollama；
+# P0-1 在线模型档（2026-12-24 P1 拍板 D5=DeepSeek-V4-Pro）：
+# - 默认 ollama 走本地模型（既有口径）
+# - deepseek 走 DeepSeek 在线 API（OpenAI 兼容，需 FDE_AF1_DEEPSEEK_API_KEY）
+EVAL_PROVIDER = os.environ.get("FDE_AF1_EVAL_PROVIDER", "ollama").strip().lower()
+DEEPSEEK_BASE_URL = os.environ.get("FDE_AF1_DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+DEEPSEEK_API_KEY = os.environ.get("FDE_AF1_DEEPSEEK_API_KEY", "")
+
 # 默认值=AF1 冻结配置不变——本行只增覆盖通道，不改任何运行语义）。
 OLLAMA_BASE = os.environ.get("FDE_AF1_OLLAMA_BASE", "http://127.0.0.1:11434")
-OLLAMA_MODEL = "qwen3:30b-a3b"
+# P0-1 模型档（D1 批准换 30B；D5 批准在线模型 DeepSeek-V4-Pro）
+if EVAL_PROVIDER == "deepseek":
+    OLLAMA_MODEL = os.environ.get("FDE_AF1_DEEPSEEK_MODEL", "deepseek-v4-pro")
+else:
+    OLLAMA_MODEL = "qwen3:30b-a3b"
 DEMO_ACTOR = "af1-demo-agent"
 DEMO_PROJECT_REF = "af1-demo-project"
 
@@ -206,14 +217,36 @@ def _seed_published_version(live: dict[str, Any], org_id: str) -> tuple[str, str
 
 
 def _require_ollama() -> None:
+    """分派模型 provider 连通性检查（ollama 本地 / deepseek 在线）。"""
+    if EVAL_PROVIDER == "deepseek":
+        if not DEEPSEEK_API_KEY:
+            pytest.fail(
+                "FDE_AF1_EVAL_PROVIDER=deepseek 需要 FDE_AF1_DEEPSEEK_API_KEY"
+                "（P1 本地环境变量注入，不进仓）"
+            )
+        try:
+            resp = requests.get(
+                f"{DEEPSEEK_BASE_URL}/v1/models",
+                headers={"Authorization": f"Bearer {DEEPSEEK_API_KEY}"},
+                timeout=10,
+            )
+            payload = resp.json()
+        except (requests.ConnectionError, ValueError) as error:
+            pytest.fail(
+                f"FDE_AF1_EVAL_PROVIDER=deepseek 需要 DeepSeek 可达"
+                f"（{DEEPSEEK_BASE_URL}）：{error!r}"
+            )
+        names = [str(item.get("id") or "") for item in payload.get("data", [])]
+        assert OLLAMA_MODEL in names, f"DeepSeek 缺 {OLLAMA_MODEL}，可用{names}"
+        return
     try:
         payload = requests.get(f"{OLLAMA_BASE}/v1/models", timeout=5).json()
     except (requests.ConnectionError, ValueError) as error:
-        pytest.fail(f"FDE_AF1_LIVE_DEMO=1 但本机 Ollama 不可达（{OLLAMA_BASE}）：{error!r}")
+        pytest.fail(f"FDE_AF1_LIVE_DEMO=1 需要 Ollama 可达（{OLLAMA_BASE}）：{error!r}")
     names = [
         str(item.get("id") or item.get("name") or "") for item in payload.get("data", [])
     ]
-    assert OLLAMA_MODEL in names, f"Ollama 缺 {OLLAMA_MODEL}（现有：{names}）"
+    assert OLLAMA_MODEL in names, f"Ollama 缺 {OLLAMA_MODEL}（可用{names}）"
 
 
 def test_live_failure_then_correction_demo(
@@ -252,8 +285,16 @@ def test_live_failure_then_correction_demo(
         settings, "ontology_api_key", SecretStr(live_ontology_service["api_key"]), raising=False)
     monkeypatch.setattr(
         settings, "ontology_signing_key", SecretStr(live_ontology_service["signing_key"]), raising=False)
-    monkeypatch.setattr(settings, "ai_selfhosted_base_url", f"{OLLAMA_BASE}/v1", raising=False)
-    monkeypatch.setattr(settings, "ai_selfhosted_model", OLLAMA_MODEL, raising=False)
+    if EVAL_PROVIDER == "deepseek":
+        # 走 deepseek_* 槽位（resolve_model_preference 的 fallback 链；本地不设 selfhosted）
+        monkeypatch.setattr(settings, "ai_selfhosted_base_url", "", raising=False)
+        monkeypatch.setattr(settings, "ai_selfhosted_model", "", raising=False)
+        monkeypatch.setattr(settings, "deepseek_api_key", SecretStr(DEEPSEEK_API_KEY), raising=False)
+        monkeypatch.setattr(settings, "deepseek_base_url", DEEPSEEK_BASE_URL, raising=False)
+        monkeypatch.setattr(settings, "deepseek_industry_template_model", OLLAMA_MODEL, raising=False)
+    else:
+        monkeypatch.setattr(settings, "ai_selfhosted_base_url", f"{OLLAMA_BASE}/v1", raising=False)
+        monkeypatch.setattr(settings, "ai_selfhosted_model", OLLAMA_MODEL, raising=False)
 
     # S-13 spy（M4 同款）：包真方法只记录，HTTP 照发——记录里是真服务响应
     dry_calls: list[dict[str, Any]] = []
