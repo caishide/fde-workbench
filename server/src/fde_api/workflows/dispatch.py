@@ -92,7 +92,25 @@ def _execute_node(
             _NodeFailure("dispatch_crashed", "节点执行异常，请查看执行器日志。", retryable=retryable),
         )
     else:
-        executor._settle_node_success(run_id, key, payload)
+        # P-H2 Harness Verification 环：配置了 verify 的节点在结算前过验证器；
+        # 不通过抛 _NodeFailure(retryable=False) 落节点 failed（不消耗 max_retries）。
+        from fde_api.workflows.verification import verify_node_output
+
+        try:
+            verify_node_output(run_id, key, specs[key], payload)
+        except _NodeFailure as failure:
+            executor._settle_node_failure(run_id, key, attempt, specs[key], failure)
+        except Exception:  # noqa: BLE001 —— 验证器崩坏同样 fail-closed（不落 succeeded）
+            logger.exception("workflow node verify crashed run_id=%s node=%s", run_id, key)
+            executor._settle_node_failure(
+                run_id,
+                key,
+                attempt,
+                specs[key],
+                _NodeFailure("verify_failed", "节点验证器执行异常。", retryable=False),
+            )
+        else:
+            executor._settle_node_success(run_id, key, payload)
     return True
 
 

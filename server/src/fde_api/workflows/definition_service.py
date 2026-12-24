@@ -62,7 +62,12 @@ ALLOWED_NODE_FIELDS = frozenset({
     # V3.1 P0-4 节点契约扩展（4.4）：timeout/输入输出 Schema/失败分类/方案关联——
     # 本轮只做草稿期形状校验，执行器增强随 P1 执行通道轮
     "timeout_seconds", "input_schema", "output_schema", "failure_class", "plan_ref",
+    # P-H2（Harness Verification 环，2026-12-24 决策单 D5）：节点结算前验证器，
+    # 首版闭集只有 dry_validate（见 workflows/verification.py）。
+    "verify",
 })
+# P-H2 verify.type 闭集（首版只做候选预检；新增验证器须另走决策单）。
+VERIFY_TYPES = frozenset({"dry_validate"})
 
 
 class WorkflowDefinitionError(Exception):
@@ -282,6 +287,38 @@ def validate_dag(
             errors.append(
                 DagIssue("invalid_plan_ref", f"节点 {key} 的 plan_ref 须为非空字符串（交付方案 id）。", key)
             )
+        # P-H2：verify 字段形状校验（闭集 {"type": "dry_validate"}；审批节点不适用——
+        # settle_approval_node 直接结算，不经过执行器结算前钩子）。
+        verify = node.get("verify")
+        if verify is not None:
+            if node_type == "human_approval":
+                errors.append(
+                    DagIssue(
+                        "verify_not_supported_for_node_type",
+                        f"节点 {key} 为 human_approval，不支持 verify 字段。",
+                        key,
+                    )
+                )
+            if not isinstance(verify, dict):
+                errors.append(DagIssue("invalid_verify", f"节点 {key} 的 verify 须为对象。", key))
+            else:
+                unknown_verify_fields = sorted(set(verify) - {"type"})
+                if unknown_verify_fields or not isinstance(verify.get("type"), str):
+                    errors.append(
+                        DagIssue(
+                            "invalid_verify",
+                            f"节点 {key} 的 verify 形状不合法（仅支持 {{type: dry_validate}}）。",
+                            key,
+                        )
+                    )
+                elif verify["type"] not in VERIFY_TYPES:
+                    errors.append(
+                        DagIssue(
+                            "unsupported_verify_type",
+                            f"节点 {key} 的 verify.type 须为 {'/'.join(sorted(VERIFY_TYPES))}。",
+                            key,
+                        )
+                    )
 
         ref = node.get("ref")
         if node_type == "call":

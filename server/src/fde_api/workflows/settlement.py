@@ -29,6 +29,7 @@ from fde_api.workflows.constants import (
     _NodeFailure,
 )
 from fde_api.workflows.models import WorkflowNodeRun, WorkflowRun
+from fde_api.workflows.reconciliation import emit_reconciliation_needed
 
 
 def _attach_gate_evidence_marker(
@@ -216,6 +217,9 @@ def _settle_run(run_id: str, status: str, error: str | None = None) -> None:
                 run,
                 {"error": error} if error else {},
             )
+        # P-H3a：失败收口时为已成功的外呼写节点落对账事件（不自动补偿）。
+        if status == "failed":
+            emit_reconciliation_needed(session, run)
 
 
 def _settle_node_waiting(run_id: str, key: str, approval_id: str) -> None:
