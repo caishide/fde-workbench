@@ -4,6 +4,7 @@ import "@testing-library/jest-dom/vitest"
 
 import React from "react"
 import { cleanup, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { App } from "../../src/renderer/src/App"
@@ -64,6 +65,30 @@ function waitForHistoryHash(hash: string): Promise<void> {
 }
 
 describe("role-aware project workbench navigation", () => {
+  it("窄屏菜单支持 Escape 返回焦点，选中入口后收起且保留桌面折叠偏好", async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    localStorage.setItem("fde.sidebar.collapsed", "collapsed")
+    try {
+      location.hash = "#projects"
+      renderAuthenticatedApp("viewer")
+      const menu = await screen.findByRole("button", { name: "菜单", expanded: false })
+      await user.click(menu)
+      await user.tab()
+      expect(screen.getByRole("link", { name: "项目工作台" })).toHaveFocus()
+      await user.keyboard("{Escape}")
+      expect(menu).toHaveFocus()
+      expect(menu).toHaveAttribute("aria-expanded", "false")
+      await user.click(menu)
+      await user.click(screen.getByRole("link", { name: "项目工作台" }))
+      expect(menu).toHaveAttribute("aria-expanded", "false")
+      expect(localStorage.getItem("fde.sidebar.collapsed")).toBe("collapsed")
+    } finally {
+      vi.unstubAllGlobals()
+      localStorage.removeItem("fde.sidebar.collapsed")
+    }
+  })
+
   it.each([
     ["#projects", { kind: "projects" }],
     ["#projects/new", { kind: "new-project" }],

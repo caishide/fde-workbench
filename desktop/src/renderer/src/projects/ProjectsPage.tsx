@@ -16,6 +16,8 @@ import {
 const PAGE_SIZE = 20
 const FACET_PAGE_SIZE = 100
 const emptyFilterOptions: ProjectFilterOptions = { leaders: [], industries: [], modules: [] }
+const VIEW_KEY = "fde.projects.view"
+type ProjectView = "list" | "cards"
 
 export function ProjectsPage() {
   const { apiRequest, user } = useAuth()
@@ -28,6 +30,16 @@ export function ProjectsPage() {
   const [facetsLoading, setFacetsLoading] = useState(true)
   const [error, setError] = useState("")
   const [facetError, setFacetError] = useState("")
+  const [listRetry, setListRetry] = useState(0)
+  const [facetRetry, setFacetRetry] = useState(0)
+  const [view, setView] = useState<ProjectView>(() => {
+    try {
+      return localStorage.getItem(VIEW_KEY) === "cards" ? "cards" : "list"
+    } catch {
+      return "list"
+    }
+  })
+  const listTitle = useRef<HTMLHeadingElement>(null)
   const requestSequence = useRef(0)
   const facetSequence = useRef(0)
   const path = useMemo(() => projectListPath(appliedFilters, page), [appliedFilters, page])
@@ -52,7 +64,7 @@ export function ProjectsPage() {
     return () => {
       active = false
     }
-  }, [apiRequest, path, user?.id])
+  }, [apiRequest, path, user?.id, listRetry])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -85,81 +97,146 @@ export function ProjectsPage() {
       active = false
       controller.abort()
     }
-  }, [apiRequest, user?.id])
+  }, [apiRequest, user?.id, facetRetry])
 
   const pageCount = Math.max(1, Math.ceil((result?.total ?? 0) / PAGE_SIZE))
   const canCreate = user?.role === "admin" || user?.role === "project_lead"
+  const filters = [
+    appliedFilters.search && `“${appliedFilters.search}”`,
+    appliedFilters.status && projectStatusLabel(appliedFilters.status),
+    options.leaders.find((leader) => leader.id === appliedFilters.leaderUserId)?.display_name,
+    appliedFilters.industry,
+    options.modules.find((module) => module.key === appliedFilters.moduleKey)?.name,
+  ].filter(Boolean)
 
-  function applyFilters(): void {
+  function applyFilters(next: ProjectFilterValues): void {
+    const normalized = normalizeFilters(next)
     setPage(1)
-    setAppliedFilters(normalizeFilters(draftFilters))
+    setDraftFilters(normalized)
+    setAppliedFilters(normalized)
+    if (error) setListRetry((n) => n + 1)
+  }
+
+  function changePage(next: number): void {
+    setPage(next)
+    listTitle.current?.focus({ preventScroll: true })
+    listTitle.current?.scrollIntoView?.({ block: "start" })
+  }
+
+  function changeView(next: ProjectView): void {
+    setView(next)
+    try {
+      localStorage.setItem(VIEW_KEY, next)
+    } catch {
+      // Storage can be blocked in the web client. Keep the current view in memory.
+    }
   }
 
   return (
     <div id="projects" className="page-stack">
-      <header className="page-header">
-        <div>
-          <p className="eyebrow">项目管理</p>
-          <h1 aria-label="项目工作台">项目工作台</h1>
-          <p className="supporting-copy">查看进展与交付范围，按负责人、行业和模块定位项目。</p>
-        </div>
-        {canCreate ? <a className="primary-button button-link" href="#projects/new">新建项目</a> : null}
+      <header className="page-header projects-header">
+        <h1>项目工作台</h1>
+        {canCreate ? (
+          <a className="primary-button button-link" href="#projects/new">
+            <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.75" aria-hidden="true"><path d="M8 1v14M1 8h14" /></svg>
+            新建项目
+          </a>
+        ) : null}
       </header>
 
       <ProjectFilters
         value={draftFilters}
         options={options}
-        disabled={loading || facetsLoading}
+        facetsDisabled={facetsLoading || !!facetError}
+        canReset={filters.length > 0 || Object.values(draftFilters).some(Boolean)}
         onChange={setDraftFilters}
-        onApply={applyFilters}
+        onApply={() => applyFilters(draftFilters)}
+        onReset={() => applyFilters(emptyProjectFilters)}
       />
 
-      {facetError ? <p className="form-error banner" role="alert">{facetError}</p> : null}
-
-      <section className="panel table-panel" aria-labelledby="project-list-title">
-        <div className="panel-heading">
-          <h2 id="project-list-title">项目列表</h2>
-          <span>{result?.total ?? 0} 个项目</span>
+      {facetsLoading ? <p className="muted" role="status">正在加载负责人、行业和模块，已可搜索项目或按状态筛选。</p> : null}
+      {facetError ? (
+        <div className="form-error banner project-feedback" role="alert">
+          {facetError} 仍可搜索项目或按状态筛选。
+          <button type="button" className="secondary-button compact" onClick={() => setFacetRetry((n) => n + 1)}>重试筛选项</button>
         </div>
+      ) : null}
+
+      <section className="project-results" aria-labelledby="project-list-title">
+        <div className="project-toolbar">
+          <h2 id="project-list-title" ref={listTitle} tabIndex={-1}>项目列表</h2>
+          <span role="status">{!loading && !error && result ? `${result.total} 个项目` : null}</span>
+          <div className="project-view" role="group" aria-label="项目视图">
+            <button type="button" aria-pressed={view === "list"} onClick={() => changeView("list")}>
+              <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M1 3h2m2 0h10M1 8h2m2 0h10M1 13h2m2 0h10" /></svg>
+              列表
+            </button>
+            <button type="button" aria-pressed={view === "cards"} onClick={() => changeView("cards")}>
+              <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" fill="none" aria-hidden="true"><path d="M1 1h5v5H1zM10 1h5v5h-5zM1 10h5v5H1zM10 10h5v5h-5z" /></svg>
+              卡片
+            </button>
+          </div>
+        </div>
+        {filters.length > 0 ? <p className="project-applied">已筛选　{filters.join(" · ")}</p> : null}
         {loading ? <Loading label="正在加载项目…" /> : error ? (
-          <p className="form-error" role="alert">{error}</p>
+          <div className="form-error project-feedback" role="alert">
+            {error}
+            <button type="button" className="secondary-button" onClick={() => setListRetry((n) => n + 1)}>重试加载项目</button>
+          </div>
         ) : !result || result.items.length === 0 ? (
-          <p className="empty-state">暂无符合条件的项目。</p>
+          <div className="empty-state">
+            <p>暂无符合条件的项目。</p>
+            {filters.length ? (
+              <button type="button" className="secondary-button" onClick={() => applyFilters(emptyProjectFilters)}>清除筛选并查看全部</button>
+            ) : canCreate ? "点击「新建项目」开始创建。" : "请联系项目负责人确认项目成员权限。"}
+          </div>
         ) : (
-          <div className="project-list-grid">
+          <div className={view === "list" ? "project-rows" : "project-list-grid"}>
+            {view === "list" ? (
+              <div className="project-columns" aria-hidden="true">
+                <span>项目 / 编号</span><span>企业代号 / 行业</span><span>负责人</span>
+                <span>状态</span><span>完成度</span><span>计划起止</span><span>操作</span>
+              </div>
+            ) : null}
             {result.items.map((project) => (
               <article className="project-card" aria-labelledby={`project-card-${project.id}`} key={project.id}>
                 <div className="project-card-title">
                   <h3 id={`project-card-${project.id}`}>{project.name}</h3>
                   <span className="project-card-code">{project.project_code}</span>
                 </div>
-                <div className="project-card-meta">
-                  <div><span className="project-card-label">代号 / 行业</span><span>{project.enterprise_code} · {project.industry}</span></div>
-                  <div><span className="project-card-label">状态</span><span className={`badge ${projectStatusClass(project.status)}`}>{projectStatusLabel(project.status)}</span></div>
-                  <div><span className="project-card-label">负责人</span><span>{project.leader.display_name}</span></div>
+                <div className="project-company">
+                  <span>{project.enterprise_code}</span>
+                  <span className="project-industry">{project.industry}</span>
                 </div>
+                <div className="project-owner"><span className="project-card-label">负责人 </span><span>{project.leader.display_name}</span></div>
+                <span className={`project-state badge ${projectStatusClass(project.status)}`}>{projectStatusLabel(project.status)}</span>
                 <div className="project-card-modules">
-                  {project.modules.length === 0 ? <span className="project-card-label">—</span> : project.modules.map((module) => (
+                  {project.modules.length === 0 ? <span>暂无模块</span> : project.modules.map((module) => (
                     <span className="chip" key={module.id}>{module.name}</span>
                   ))}
                 </div>
                 <div className="project-card-progress">
-                  <div className="completion-row"><span className="project-card-label">完成度</span><span className="completion-value">{project.completion}%</span></div>
+                  <span className="project-card-label">完成度</span>
+                  <strong>{project.completion}%</strong>
                   <progress className="completion-meter" max="100" value={project.completion} aria-label={`${project.name} 完成度 ${project.completion}%`} />
                 </div>
-                <div className="project-card-footer">
-                  <span className="project-card-date">{project.planned_start_date} 至 {project.planned_end_date ?? "待排期"}</span>
-                  <a className="secondary-button compact button-link" aria-label={`进入项目：${project.name}`} href={`#projects/${encodeURIComponent(project.id)}`}>进入项目</a>
+                <div className="project-card-date">
+                  <span>{project.planned_start_date}</span>
+                  <span>至 {project.planned_end_date ?? "待排期"}</span>
                 </div>
+                <a className="project-enter" aria-label={`进入项目：${project.name}`} href={`#projects/${encodeURIComponent(project.id)}`}>
+                  进入项目
+                  <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" fill="none" aria-hidden="true"><path d="M2 8h12m-5-5 5 5-5 5" /></svg>
+                </a>
               </article>
             ))}
           </div>
         )}
-        {!loading && !error && result ? (
+        {!loading && !error && result && (pageCount > 1 || page > 1) ? (
           <div className="pagination" aria-label="项目分页">
-            <button className="secondary-button compact" type="button" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>上一页</button>
+            <button className="secondary-button compact" type="button" disabled={page <= 1} onClick={() => changePage(page - 1)}>上一页</button>
             <span>第 {page} / {pageCount} 页</span>
-            <button className="secondary-button compact" type="button" disabled={page >= pageCount} onClick={() => setPage((current) => current + 1)}>下一页</button>
+            <button className="secondary-button compact" type="button" disabled={page >= pageCount} onClick={() => changePage(page + 1)}>下一页</button>
           </div>
         ) : null}
       </section>

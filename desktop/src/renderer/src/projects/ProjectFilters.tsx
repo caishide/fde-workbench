@@ -27,15 +27,19 @@ export interface ProjectFilterOptions {
 export function ProjectFilters({
   value,
   options,
-  disabled,
+  facetsDisabled,
+  canReset,
   onChange,
   onApply,
+  onReset,
 }: {
   value: ProjectFilterValues
   options: ProjectFilterOptions
-  disabled: boolean
+  facetsDisabled: boolean
+  canReset: boolean
   onChange(value: ProjectFilterValues): void
   onApply(): void
+  onReset(): void
 }) {
   function submit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault()
@@ -43,14 +47,21 @@ export function ProjectFilters({
   }
 
   return (
-    <form className="panel project-filter-grid" onSubmit={submit}>
+    <form className="panel project-filter-grid" aria-label="项目筛选" onSubmit={submit}>
       <div className="field">
         <label htmlFor="project-search">搜索项目或企业</label>
-        <input
-          id="project-search"
-          value={value.search}
-          onChange={(event) => onChange({ ...value, search: event.target.value })}
-        />
+        <div className="project-search-box">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
+          </svg>
+          <input
+            type="search"
+            id="project-search"
+            placeholder="项目名称或企业代号"
+            value={value.search}
+            onChange={(event) => onChange({ ...value, search: event.target.value })}
+          />
+        </div>
       </div>
       <div className="field">
         <label htmlFor="project-status">项目状态</label>
@@ -74,6 +85,7 @@ export function ProjectFilters({
         <label htmlFor="project-leader">项目负责人</label>
         <select
           id="project-leader"
+          disabled={facetsDisabled}
           value={value.leaderUserId}
           onChange={(event) => onChange({ ...value, leaderUserId: event.target.value })}
         >
@@ -87,6 +99,7 @@ export function ProjectFilters({
         <label htmlFor="project-industry">行业</label>
         <select
           id="project-industry"
+          disabled={facetsDisabled}
           value={value.industry}
           onChange={(event) => onChange({ ...value, industry: event.target.value })}
         >
@@ -100,6 +113,7 @@ export function ProjectFilters({
         <label htmlFor="project-module">模块</label>
         <select
           id="project-module"
+          disabled={facetsDisabled}
           value={value.moduleKey}
           onChange={(event) => onChange({ ...value, moduleKey: event.target.value })}
         >
@@ -110,7 +124,8 @@ export function ProjectFilters({
         </select>
       </div>
       <div className="filter-actions">
-        <button className="primary-button" type="submit" disabled={disabled}>筛选</button>
+        <button className="primary-button" type="submit">筛选</button>
+        <button className="secondary-button" type="button" disabled={!canReset} onClick={onReset}>重置</button>
       </div>
     </form>
   )

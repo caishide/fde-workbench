@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 
 import logo from "../assets/logo-caigong-fde.svg"
 import { BRAND_NAME, BRAND_SUBTITLE } from "../../../shared/brand"
@@ -9,6 +9,7 @@ import { canLeaveDirtyWorkspace } from "../routing/navigationGuard"
 import { routeHash, type AppRoute } from "../routing/useHashRoute"
 
 const COLLAPSED_KEY = "fde.sidebar.collapsed"
+const NARROW_SCREEN = "(max-width: 760px)"
 
 export function AppShell({
   children,
@@ -26,7 +27,37 @@ export function AppShell({
   const isDeliverySide =
     user?.role === "admin" || user?.role === "project_lead" || user?.role === "fde_engineer"
   const [collapsed, setCollapsed] = useState(() => readCollapsed())
+  const [narrow, setNarrow] = useState(() => window.matchMedia?.(NARROW_SCREEN).matches ?? false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuToggle = useRef<HTMLButtonElement>(null)
+  const nav = useRef<HTMLElement>(null)
   const [appVersion, setAppVersion] = useState("")
+
+  useEffect(() => {
+    const query = window.matchMedia?.(NARROW_SCREEN)
+    if (!query) return
+    function resize(event: MediaQueryListEvent) {
+      setNarrow(event.matches)
+      setMenuOpen(false)
+    }
+    query.addEventListener("change", resize)
+    return () => query.removeEventListener("change", resize)
+  }, [])
+
+  useEffect(() => {
+    setMenuOpen(false)
+  }, [route.kind])
+
+  useEffect(() => {
+    const container = nav.current
+    const current = container?.querySelector('[aria-current="page"]')
+    if (!container || !current || (narrow && !menuOpen)) return
+    const bounds = container.getBoundingClientRect()
+    const item = current.getBoundingClientRect()
+    if (item.top < bounds.top || item.bottom > bounds.bottom) {
+      container.scrollTop += item.top - bounds.top - (bounds.height - item.height) / 2
+    }
+  }, [route.kind, narrow, menuOpen, collapsed])
 
   useEffect(() => {
     let active = true
@@ -45,8 +76,19 @@ export function AppShell({
   }
 
   return (
-    <div className={`app-shell${collapsed ? " sidebar-collapsed" : ""}`}>
-      <aside className="sidebar">
+    <div className={`app-shell${collapsed && !narrow ? " sidebar-collapsed" : ""}`}>
+      <aside
+        className={`sidebar${menuOpen ? " menu-open" : ""}`}
+        onKeyDown={(event) => {
+          if (menuOpen && event.key === "Escape") {
+            setMenuOpen(false)
+            menuToggle.current?.focus()
+          }
+        }}
+        onClick={(event) => {
+          if (menuOpen && (event.target as Element).closest("a")) setMenuOpen(false)
+        }}
+      >
         <div className="sidebar-top">
           <div className="brand-lockup">
             <img className="brand-logo" src={logo} alt={BRAND_NAME} />
@@ -55,32 +97,40 @@ export function AppShell({
               <span className="brand-subtitle">{BRAND_SUBTITLE}</span>
             </div>
           </div>
+          {narrow ? (
+            <button type="button" className="sidebar-toggle" ref={menuToggle}
+              aria-expanded={menuOpen} aria-controls="main-nav sidebar-account"
+              onClick={() => setMenuOpen(!menuOpen)}>
+              <svg {...iconProps}><path d={menuOpen ? "M5 5l14 14M19 5 5 19" : "M3 5h18M3 12h18M3 19h18"} /></svg>
+              {menuOpen ? "收起菜单" : "菜单"}
+            </button>
+          ) : null}
         </div>
-        <nav aria-label="主导航">
+        <nav aria-label="主导航" id="main-nav" ref={nav}>
           <div className="nav-group">
             <p className="nav-group-title">工作区</p>
             <NavLink route={route} target={{ kind: "projects" }} label="项目工作台" icon={<GridIcon />} />
             <NavLink route={route} target={{ kind: "bridge" }} label="集成桥" icon={<BridgeIcon />} />
             <NavLink route={route} target={{ kind: "task-center" }} label="任务中心" icon={<TaskIcon />} />
-            <NavLink route={route} target={{ kind: "translator" }} label="翻译器" icon={<DocumentIcon />} />
+            <NavLink route={route} target={{ kind: "translator" }} label="翻译器" icon={<svg {...iconProps}><path d="M2 5h12M8 2v3M5 8q2 5 7 7M11 5q0 7-8 12M13 21l4-11 4 11m-6-4h4" /></svg>} />
           </div>
           <div className="nav-group">
             <p className="nav-group-title">交付与商业</p>
-            <NavLink route={route} target={{ kind: "dispatch" }} label="派单池" icon={<GridIcon />} />
+            <NavLink route={route} target={{ kind: "dispatch" }} label="派单池" icon={<svg {...iconProps}><path d="m3 10 18-7-7 18-3-8-8-3Zm8 3L21 3" /></svg>} />
             <NavLink route={route} target={{ kind: "leads" }} label="线索池" icon={<FunnelIcon />} />
-            <NavLink route={route} target={{ kind: "enterprise-space" }} label="企业空间" icon={<GaugeIcon />} />
-            <NavLink route={route} target={{ kind: "partner-operations" }} label="伙伴运营" icon={<FunnelIcon />} />
+            <NavLink route={route} target={{ kind: "enterprise-space" }} label="企业空间" icon={<svg {...iconProps}><path d="M2 21h20M4 21V3h10v18m0-12h6v12M8 7h2m-2 4h2m-2 4h2" /></svg>} />
+            <NavLink route={route} target={{ kind: "partner-operations" }} label="伙伴运营" icon={<svg {...iconProps}><circle cx="12" cy="5" r="3" /><circle cx="5" cy="18" r="3" /><circle cx="19" cy="18" r="3" /><path d="m4 13 4-6m8 0 4 6M10 19h4" /></svg>} />
             {isDeliverySide ? (
               <NavLink route={route} target={{ kind: "simulation" }} label="模拟训练场" icon={<BoxesIcon />} />
             ) : null}
             {isDeliverySide ? (
-              <NavLink route={route} target={{ kind: "mentor-queue" }} label="导师队列" icon={<FunnelIcon />} />
+              <NavLink route={route} target={{ kind: "mentor-queue" }} label="导师队列" icon={<svg {...iconProps}><path d="m2 8 10-5 10 5-10 5L2 8Zm4 2v7q6 5 12 0v-7m4-2v8" /></svg>} />
             ) : null}
             {isPlatform ? (
-              <NavLink route={route} target={{ kind: "metrics" }} label="指标报表" icon={<BoxesIcon />} />
+              <NavLink route={route} target={{ kind: "metrics" }} label="指标报表" icon={<svg {...iconProps}><path d="M3 3v18h18M8 16v-4m5 4V5m5 11V9" /></svg>} />
             ) : null}
             {isAdmin ? (
-              <NavLink route={route} target={{ kind: "pilot" }} label="试点报告" icon={<BoxesIcon />} />
+              <NavLink route={route} target={{ kind: "pilot" }} label="试点报告" icon={<svg {...iconProps}><path d="M4 22V3h9l1 3h7l-3 5 3 5h-8l-1-3H4" /></svg>} />
             ) : null}
           </div>
           <div className="nav-group">
@@ -95,7 +145,7 @@ export function AppShell({
           {isAdmin ? (
             <div className="nav-group">
               <p className="nav-group-title">管理</p>
-              <NavLink route={route} target={{ kind: "modules" }} label="模块管理" icon={<BoxesIcon />} />
+              <NavLink route={route} target={{ kind: "modules" }} label="模块管理" icon={<svg {...iconProps}><path d="M9 3h6v6H9zM2 15h7v6H2zm13 0h7v6h-7zM12 9v3m-7 3v-3h14v3" /></svg>} />
               <NavLink route={route} target={{ kind: "users" }} label="用户管理" icon={<PeopleIcon />} />
               <NavLink route={route} target={{ kind: "system-configuration" }} label="系统配置" icon={<SettingsIcon />} />
               <NavLink route={route} target={{ kind: "commercial-ops" }} label="商业化运维" icon={<GaugeIcon />} />
@@ -115,7 +165,7 @@ export function AppShell({
           </button>
           {/* 账号区两行式（2026-11-09 蔡工反馈四行占高不协调）：上行=显示名+角色
               同一基线；下行=版本 | 退出登录 分居两端。全部信息保留，高度减半。 */}
-          <div className="sidebar-account">
+          <div className="sidebar-account" id="sidebar-account">
             <div className="account-identity">
               <a className="account-name account-link" href={routeHash({ kind: "account" })}>{user?.displayName}</a>
               <small className="account-role">{roleLabel(user?.role)}</small>
@@ -162,6 +212,7 @@ function NavLink({
       href={routeHash(target)}
       aria-current={current ? "page" : undefined}
       aria-label={label}
+      title={label}
     >
       <span className="nav-icon" aria-hidden="true">{icon}</span>
       <span className="nav-label">{label}</span>
