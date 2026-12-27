@@ -4,7 +4,12 @@ import { ApiClientError } from "../api/client"
 import { useAuth } from "../auth/AuthProvider"
 
 const SEATS = { platform: "平台", lead: "拉单", delivery: "交付", county: "市县", province: "省级" }
-const REASONS = { no_sourcer: "企业自来", no_province_partner: "无省级服务商", self_sourced_self_delivered: "自拉自交，未履行本级组织服务" }
+const REASONS = {
+  no_sourcer: "企业自来",
+  no_province_partner: "无省级服务商",
+  no_county_partner: "无市县服务商",
+  self_sourced_self_delivered: "自拉自交，未履行本级组织服务",
+}
 const STATUS = { draft: "待计提", accrued: "已计提", payable: "应付", paid: "已记账", disputed: "争议中" }
 const ACTIONS = { allocate: "保存五席分配", payable: "转应付", paid: "登记线下付款", "input-invoice": "登记省级进项票" }
 type Action = keyof typeof ACTIONS
@@ -209,6 +214,7 @@ function SettlementActionForm({ row, action, onSubmit, onCancel }: {
                 setCountyPayee("")
               }}>
                 <option value="">指定已启用的城市服务伙伴</option>
+                <option value="no_county_partner">{REASONS.no_county_partner}</option>
                 <option value="self_sourced_self_delivered">{REASONS.self_sourced_self_delivered}</option>
               </select>
             </label>

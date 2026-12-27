@@ -801,12 +801,13 @@ def test_g8_pass_marks_acceptance_and_accrues_settlements(g8_project, db_session
 
 
 @pytest.mark.parametrize(
-    ("missing_province", "receipt_order"),
-    [(False, "gate_first"), (True, "gate_first"), (False, "receipt_first"),
-     (True, "receipt_first"), (False, "parallel_receipts"), (False, "parallel_gate")],
+    ("missing_province", "receipt_order", "missing_county"),
+    [(False, "gate_first", False), (True, "gate_first", False), (False, "receipt_first", False),
+     (True, "receipt_first", False), (False, "parallel_receipts", False), (False, "parallel_gate", False),
+     (True, "gate_first", True)],
 )
 def test_g8_receipt_inherits_g4_five_seats(
-    g8_project, db_session, app, missing_province, receipt_order,
+    g8_project, db_session, app, missing_province, receipt_order, missing_county,
 ):
     receipt_first = receipt_order == "receipt_first"
     admin = g8_project["admin"]
@@ -819,11 +820,14 @@ def test_g8_receipt_inherits_g4_five_seats(
     advance = db_session.scalar(select(Payment).where(Payment.project_id == project_id, Payment.milestone_key == "G4"))
     version = active_rule_version(db_session)
     assert version.version_no == 100
+    vacancies = {"province": "no_province_partner"} if missing_province else {}
+    if missing_county:
+        vacancies["county"] = "no_county_partner"
     original = allocate_five_seats_with_lead_attribution(
         db_session, advance, package, actor=admin,
-        seat_payees={"delivery": g8_project["fde"].id, "county": admin.id,
+        seat_payees={"delivery": g8_project["fde"].id, "county": None if missing_county else admin.id,
                      "province": None if missing_province else admin.id},
-        vacant_reasons={"province": "no_province_partner"} if missing_province else None,
+        vacant_reasons=vacancies or None,
         confirm_password=INITIAL_PASSWORD,
     )
     original_ids = {row.id for row in original}
@@ -911,9 +915,12 @@ def test_g8_receipt_inherits_g4_five_seats(
     )).all()
     assert {row.rule_version_id for row in details} == {version_id}
     assert {row.seat_key: row.amount for row in details} == {
-        "platform": Decimal("5800" if missing_province else "5100"), "lead": Decimal("0"),
-        "delivery": Decimal("3500"), "county": Decimal("700"),
+        "platform": Decimal("6500" if missing_county else "5800" if missing_province else "5100"),
+        "lead": Decimal("0"), "delivery": Decimal("3500"), "county": Decimal("0" if missing_county else "700"),
         "province": Decimal("0" if missing_province else "700"),
+    }
+    assert {row.seat_key: row.reason_code for row in details if row.reason_code} == {
+        "lead": "no_sourcer", **vacancies,
     }
     assert {row.id for row in db_session.scalars(select(DispatchSettlementAllocation).where(
         DispatchSettlementAllocation.settlement_id == advance_id,

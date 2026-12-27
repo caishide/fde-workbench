@@ -4,6 +4,8 @@
 
 ## 红线（违反即事故）
 
+- **分账空缺（goal-launch L2，2026-12-27，R2＝A）**　四个原因码及适用席位以 `dispatch/settlements.py::VACANCY_SEATS_BY_REASON` 和五席位规则 §5 为准。市县席确无服务商用 `no_county_partner`，有服务商自拉自交、未履行本级组织服务用 `self_sourced_self_delivered`（DIFF-09 场景 B 见追加勘误）。管理入口本期省级席固定 `no_province_partner`。只有按归属推导的拉单席 `no_sourcer` 可豁免人工确认。L2 已授权，L3、L4 仍待单独授权。
+
 - **个人年度席位防重（goal-launch L1 专项，2026-12-27）**　手工含席套餐及具名个人软件订阅与两条首单路径共用 `commercial/service.py::lock_entitlement`。先按交付包、收款、本人权益的顺序取锁，锁内查有效权益及近 365 天未作废的个人席位账。不同收款也不能重复收。到期且账期已过可手工续费，首单不能重扣。有效套餐冲正须匹配本次激活的本人、来源和已作废原账，沿用原入账时间，不得借冲正续期。
 
 - **首单转正（goal-launch L1，2026-12-27，R1＝A、U1＝B）**　预备交付者只能在 `dispatch/admission_service.py::activate_from_first_delivery` 的项目完成校验后复用 `commercial/billing_service.py::charge_first_order_seat_fee`，不得单独记账或先激活。真实交付包归本人、同项目正实收且已到账并验收、本人书面选定可执行方式、无套餐覆盖或重复收费，缺一即拒。无包 409，交付归属不符 403。自营首单可在派单线人工指派，人工核验不解除无包拦截，不得倒签、虚构交付包或绕过直签渠道限制。此项裁决覆盖 L0 快照中 U1 和 U4 的 L1 等待状态，后续轮次另等授权。

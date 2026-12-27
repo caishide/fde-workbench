@@ -41,6 +41,8 @@ from fde_api.dispatch.rules import (
     default_rule_snapshot,
 )
 from fde_api.dispatch.settlements import (
+    ALLOCATION_REASON_CODES,
+    VACANCY_SEATS_BY_REASON,
     _money,
     active_five_seat,
     estimate_five_seat_delivery,
@@ -107,6 +109,25 @@ def _baseline_row(db_session) -> DispatchRuleVersion:
 # ---------------------------------------------------------------------------
 # 三方逐位一致闸：规则文件 ↔ 常量 ↔ 迁移内联字面量
 # ---------------------------------------------------------------------------
+
+
+def test_vacancy_rules_match_reason_codes_and_pool_shares():
+    block = _rules_file_block()
+    expected = ("no_province_partner", "no_county_partner", "self_sourced_self_delivered", "no_sourcer")
+    assert tuple(block["vacant_reason_codes"]) == ALLOCATION_REASON_CODES == expected
+    rules = block["vacancy_rules"]
+    assert tuple(item["code"] for item in rules) == expected
+    assert {
+        item["code"]: tuple(item["seats"]) if "seats" in item else (item["seat"],)
+        for item in rules
+    } == VACANCY_SEATS_BY_REASON
+    for item in rules:
+        for seat in VACANCY_SEATS_BY_REASON[item["code"]]:
+            assert item.get("shares", item.get("shares_each")) == block["pool_shares"][seat]
+    assert rules[1] == {
+        "trigger": "no_county_partner_enrolled", "seat": "county",
+        "shares": block["pool_shares"]["county"], "code": "no_county_partner",
+    }
 
 
 def test_three_way_machine_gate_rules_file_constants_migration():

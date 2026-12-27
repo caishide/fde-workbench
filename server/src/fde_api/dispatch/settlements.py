@@ -54,11 +54,13 @@ SEAT_KEYS = ("platform", "region", "city", "delivery")
 
 FIVE_SEAT_KEYS = ("platform", "lead", "delivery", "county", "province")
 # 空缺沉淀原因码闭集（扩展须同步改闭集＋规则文件 JSON 块＋机器闸——任务书 T4）
-ALLOCATION_REASON_CODES = (
-    "no_province_partner",
-    "self_sourced_self_delivered",
-    "no_sourcer",
-)
+VACANCY_SEATS_BY_REASON = {
+    "no_province_partner": ("province",),
+    "no_county_partner": ("county",),
+    "self_sourced_self_delivered": ("county", "province"),
+    "no_sourcer": ("lead",),
+}
+ALLOCATION_REASON_CODES = tuple(VACANCY_SEATS_BY_REASON)
 ALLOCATION_STATUSES = ("paid", "vacant")
 _POOL_SEAT_KEYS = ("lead", "delivery", "county", "province")
 # 兼容镜像映射：旧四列 ← 五席位（平台列=残差吸收拉单与空缺，其余三列 1:1）
@@ -293,11 +295,11 @@ def allocate_five_seats(
             f"空缺席位只能是非平台席位，非法键：{sorted(bad_vacant)}。",
             422,
         )
-    for _seat, code in vacant.items():
-        if code not in ALLOCATION_REASON_CODES:
+    for seat, code in vacant.items():
+        if code not in ALLOCATION_REASON_CODES or seat not in VACANCY_SEATS_BY_REASON[code]:
             raise DispatchServiceError(
                 "invalid_vacancy_reason",
-                f"原因码 {code!r} 不在闭集 {ALLOCATION_REASON_CODES}。",
+                f"空缺原因码 {code!r} 未定义或不适用于 {seat} 席位。",
                 422,
             )
     if set(seat_payees.keys()) != set(FIVE_SEAT_KEYS):
@@ -344,7 +346,7 @@ def allocate_five_seats(
                 409,
             )
 
-    if set(vacant_reasons or {}) - set(derived_vacant_seats):
+    if set(vacant) - (derived_vacant_seats & {"lead"}):
         # ADR-011 §3.5-3（F 线 T4 落闸）：**「谁没干活」的人工判定**＝关键流转，
         # admin＋密码双闸（规格校验先行，422 形状错优先于授权错）。
         # 豁免＝``derived_vacant_seats``（T3 解析器派生的 lead ``no_sourcer``，
@@ -548,16 +550,18 @@ def allocate_five_seats_with_lead_attribution(
     - lead 席位由 :func:`resolve_lead_seat` **独占裁定**（收款人或
       no_sourcer 空缺）；调用方传入的 ``seat_payees``/``vacant_reasons``
       只承载**其余池席位**（delivery/county/province，占用判定须过 T4
-      空缺人工确认双闸）——传 ``lead`` 键一律 400（lead 不归调用方裁量）。
+      空缺人工确认双闸）。兼容收款人空占位；错误原因码 422，指定拉单人或空缺 400。
     - 比例快照取**当前 active 规则版本**（T2 初始基线 v100 使其常驻在场；
       缺版本 ⇒ :func:`allocate_five_seats` 原生 422
       ``five_seat_snapshot_required`` fail-closed）；``rule_version_id``
       记 active 版本 id（版本溯源）。
     """
     bad_lead = (seat_payees or {}).get("lead")
-    if bad_lead is not None:
+    if vacant_reasons is not None and "lead" in vacant_reasons and vacant_reasons["lead"] != "no_sourcer":
+        raise DispatchServiceError("invalid_vacancy_reason", "该原因码不适用于拉单席。", 422)
+    if bad_lead is not None or "lead" in (vacant_reasons or {}):
         raise DispatchServiceError(
-            "invalid_request", "lead 席位由归属事实独占裁定，不接受调用方指定收款人。", 400
+            "invalid_request", "lead 席位由归属事实独占裁定，不接受调用方指定收款人或空缺原因。", 400
         )
     lead_payee, lead_vacant = resolve_lead_seat(session, package)
     payees: dict[str, str | None] = {"platform": None, **(dict(seat_payees) if seat_payees else {})}
@@ -566,7 +570,6 @@ def allocate_five_seats_with_lead_attribution(
         vacant.update(lead_vacant)
         payees["lead"] = None
     else:
-        vacant.pop("lead", None)  # 归属确认后 lead 不接受空缺记法
         payees["lead"] = lead_payee
     version = active_rule_version(session)
     return allocate_five_seats(

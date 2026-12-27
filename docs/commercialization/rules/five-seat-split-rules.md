@@ -3,7 +3,7 @@
 - **状态**：**业务口径已拍板、工程未生效**。业务数值与规则的唯一权威是 **ADR-011 §3（v1.3）**（`docs/commercialization/decisions/ADR-011-分账口径裁决单.md`）；本文件是它在**规则成文层**的唯一落点（同款先例：`regional-partner-program-rules.md`／`opportunity-attribution-rules.md`）。拍板方式＝2026-11-10 对话拍板（16:43 全采纳推荐＋15:30 补充七项＋16:57 撤销公示），**书面签字待补**（见《分账口径改造-书面签字待补页》）；**本文件不得被当作「代码已生效」的证据**。
 - **成文**：T0 轮（2026-11-10，纯文档，零业务代码改动）。
 - **配套**：`docs/commercialization/分账口径改造任务书-v1.md`（v1.3，实施分解）、`docs/commercialization/分账口径改造-拍板决策包-v1.md`（v1.2，§7/§8/§8.5 拍板记录）。
-- **与代码现态的关系**：代码现值（`DISPATCH_CONSTANTS.seat_shares`＝旧四席位 35/5/20/40、冷启动 40/5/15/40）**不是权威**，是「待迁移旧口径」；五席位承载层（`dispatch_settlement_allocations`）与原因码常量（`ALLOCATION_REASON_CODES`）**尚未建**（全仓零命中，T0 现测），由 T1/T2 落地。**机器闸现状＝目标态**：JSON 块 ↔ 代码常量 ↔ 迁移种子三方逐位一致的测试**随 T1/T2 建立**，T0 阶段只有本 JSON 块（如实登记，不假装已有闸）。
+- **工程核对（2026-12-27）**　T0 记录描述成文时点。当前五席明细由 `dispatch_settlement_allocations` 承载。§5 所列空缺原因与适用席位见 `dispatch/settlements.py`。本次扩码不改比例、规则版本或迁移种子，不代表生产已部署。
 
 ## 1. 术语与定性（不得写错的一句话）
 
@@ -61,11 +61,12 @@ T       = 该项目里程碑实收回款（payments.received_amount，不重算�
 
 ## 5. 空缺沉淀规则（可结算、可举证）
 
-**原因码闭集（本期三码，扩展须同步改闭集＋本文件 JSON 块＋机器闸）**：
+**本期使用四个空缺原因码**。2026-12-27 按正式上线前清障任务书 R2＝A 增加市县服务商缺席情形。扩展时须同步更新本节、JSON 规则、服务端、桌面选项和测试。
 
 | 原因码 | 触发条件 | 沉淀份额 | 去向 |
 |---|---|---|---|
 | `no_province_partner` | 该项目无省级服务商 | 省级 10 份（7% T） | 平台吸收 |
+| `no_county_partner` | 该项目无市县服务商 | 市县 10 份（7% T） | 平台吸收 |
 | `self_sourced_self_delivered` | 服务商（**市县级或省级**）自拉自交、未履行本级组织服务职能 | **仅本级 10 份（7% T）** | 平台吸收 |
 | `no_sourcer` | 企业自来／平台自有渠道获客，无归属人 | 拉单 30 份（21% T） | 平台吸收 |
 
@@ -235,7 +236,7 @@ expand_stale_offers` 接进 `expire_stale_offers` ⇒ 同城无人且已过 15 �
 
 ## 13. 机器可读块（JSON）
 
-> **机器闸目标态**：`server/tests` 解析本块，与代码常量（T1 新建：席位键闭集／池内份数／原因码闭集）与迁移种子（T2 初始基线版本）**三方逐位相等**（复用 G5／G4 双向闸模式）。**T0 现状＝代码常量未建（全仓零命中，现测）**，本块先行成文作为 T1/T2 的唯一目标规格；机器闸测试随 T1/T2 落地——不假装已有闸，不写假绿。
+> `server/tests/test_dispatch_five_seat_baseline.py` 核对初始比例快照、代码基线和迁移种子。空缺原因码按顺序与 `ALLOCATION_REASON_CODES` 比对，适用席位与 `VACANCY_SEATS_BY_REASON` 比对，份数与本块的 `pool_shares` 比对。
 
 <!-- five-seat-split-rules:begin -->
 ```json
@@ -256,9 +257,10 @@ expand_stale_offers` 接进 `expire_stale_offers` ⇒ 同城无人且已过 15 �
   "rounding_remainder_absorbed_by": "platform",
   "sum_invariant": "sum_five_seats_equals_base",
   "cost_model": "who_incurs_pays_not_in_pool",
-  "vacant_reason_codes": ["no_province_partner", "self_sourced_self_delivered", "no_sourcer"],
+  "vacant_reason_codes": ["no_province_partner", "no_county_partner", "self_sourced_self_delivered", "no_sourcer"],
   "vacancy_rules": [
     {"trigger": "no_province_partner_enrolled", "seat": "province", "shares": 10, "code": "no_province_partner"},
+    {"trigger": "no_county_partner_enrolled", "seat": "county", "shares": 10, "code": "no_county_partner"},
     {"trigger": "partner_self_sourced_self_delivered", "seats": ["county", "province"], "shares_each": 10, "code": "self_sourced_self_delivered", "symmetric_across_levels": true},
     {"trigger": "no_attribution_owner", "seat": "lead", "shares": 30, "code": "no_sourcer"}
   ],
