@@ -53,7 +53,7 @@ from fde_api.commercial.service import (
 )
 from fde_api.dispatch.models import DeliveryPackage, DeliverySettlement
 from fde_api.projects.events import record_event
-from fde_api.workbench.models import Payment
+from fde_api.workbench.models import Payment, Project
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -131,13 +131,16 @@ def list_packages() -> list[dict[str, Any]]:
 # ══════════════════════════════════════════════════════════════════════════
 
 
-def get_active_election(session: Session, user_id: str) -> CommercialDeductionElection | None:
-    return session.scalar(
-        select(CommercialDeductionElection).where(
-            CommercialDeductionElection.user_id == user_id,
-            CommercialDeductionElection.status == "elected",
-        )
+def get_active_election(
+    session: Session, user_id: str, *, lock: bool = False
+) -> CommercialDeductionElection | None:
+    statement = select(CommercialDeductionElection).where(
+        CommercialDeductionElection.user_id == user_id,
+        CommercialDeductionElection.status == "elected",
     )
+    if lock:
+        statement = statement.with_for_update().execution_options(populate_existing=True)
+    return session.scalar(statement)
 
 
 def elect_deduction_method(
@@ -255,10 +258,14 @@ def _accepted_paid_payment(session: Session, package: DeliveryPackage) -> Paymen
         select(Payment)
         .where(
             Payment.project_id == package.project_id,
-            Payment.received_amount.is_not(None),
+            Payment.received_amount > 0,
+            Payment.received_at.is_not(None),
             Payment.acceptance_passed_at.is_not(None),
         )
         .order_by(Payment.milestone_key)
+        .limit(1)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
 
 
@@ -269,6 +276,8 @@ def charge_first_order_seat_fee(
     user_id: object,
     package_id: object,
     confirm_password: object,
+    admission_id: str | None = None,
+    seat_expires_at: datetime | None = None,
 ) -> dict[str, Any]:
     """首单扣费（admin + 密码确认的高风险写，ADR-007 §2.1）。
 
@@ -286,17 +295,26 @@ def charge_first_order_seat_fee(
     user = _require_user(session, user_id)
     if not isinstance(package_id, str) or not package_id:
         raise _error("invalid_request", "package_id 必填（首单对应的交付包）。")
-    package = session.get(DeliveryPackage, package_id)
-    if package is None:
+    # 与收款回填同序先锁项目，避免回填锁收款等包、扣费锁包等收款。
+    project_id = session.scalar(
+        select(Project.id)
+        .join(DeliveryPackage, DeliveryPackage.project_id == Project.id)
+        .where(DeliveryPackage.id == package_id)
+        .with_for_update(of=Project, key_share=True)
+    )
+    package = session.get(DeliveryPackage, package_id, with_for_update=True, populate_existing=True)
+    if package is None or package.project_id != project_id:
         raise _error("package_not_found", "交付包不存在。", 404)
 
+    if package.data_origin != "real":
+        raise _error("delivery_package_required", "模拟或演练交付包不可用于首单扣费。", 409)
     if package.dispatch_status != "accepted" or package.accepted_at is None:
         raise _error(
             "acceptance_not_passed",
             "交付尚未完成并验收，不得触发首单扣费（任务书 §7：验收后触发）。",
             409,
         )
-    if package.seat_delivery != user.id:
+    if package.seat_delivery != user.id or package.accepted_user_id not in (None, user.id):
         raise _error(
             "deliverer_not_matched",
             "该交付包的交付席位不是本人，不能计首单扣费。",
@@ -310,13 +328,13 @@ def charge_first_order_seat_fee(
             409,
         )
 
+    entitlement = lock_entitlement(session, user.id)
     if first_year_fee_already_covered(session, user.id):
         raise _error(
             "seat_fee_already_included",
             "已购含席位套餐（含首年席位费），不再重复收取。",
             409,
         )
-    entitlement = lock_entitlement(session, user.id)
     if entitlement.seat_status == "active":
         raise _error("seat_already_active", "该交付者年度席位已激活，不重复扣费。", 409)
     charged = session.scalar(
@@ -331,8 +349,14 @@ def charge_first_order_seat_fee(
     if charged is not None:
         raise _error("seat_fee_already_charged", "该交付者已扣过首单席位费，不重复收取。", 409)
 
-    election = get_active_election(session, user.id)
-    if election is None:
+    # 预备期只能在申请单转正事务内扣费，避免单独激活席位后无法转正。
+    from fde_api.dispatch.admission_service import is_provisional_deliverer
+
+    if admission_id is None and is_provisional_deliverer(session, user.id):
+        raise _error("admission_activation_required", "预备交付者须通过首单转正流程记账。", 409)
+
+    election = get_active_election(session, user.id, lock=True)
+    if election is None or election.elected_by_user_id != user.id:
         raise _error(
             "deduction_method_not_selected",
             "未书面选定扣费方式，不得扣费（任务书 §7：须交付者事先书面选定）。",
@@ -346,8 +370,27 @@ def charge_first_order_seat_fee(
         )
 
     settlement = session.scalar(
-        select(DeliverySettlement).where(DeliverySettlement.package_id == package.id)
+        select(DeliverySettlement).where(
+            DeliverySettlement.package_id == package.id,
+            DeliverySettlement.settlement_key == payment.milestone_key,
+        )
     )
+    # 仅转正服务传入申请单标识。保留原转正归因，同时挂接同一套计费依据。
+    basis: dict[str, Any] = {
+        "reason": "first_paid_delivery_accepted",
+        "package_id": package.id,
+        "accepted_at": package.accepted_at.isoformat(),
+        "payment_id": payment.id,
+        "milestone_key": payment.milestone_key,
+        "deduction_election_id": election.id,
+        "deduction_method": election.method,
+    }
+    if admission_id is not None:
+        basis.update(
+            reason="provisional_first_delivery_activated",
+            admission_id=admission_id,
+            project_id=package.project_id,
+        )
     entry = insert_revenue_entry(
         session,
         actor=actor,
@@ -360,15 +403,7 @@ def charge_first_order_seat_fee(
         delivery_package_id=package.id,
         delivery_settlement_id=settlement.id if settlement is not None else None,
         payment_id=payment.id,
-        basis={
-            "reason": "first_paid_delivery_accepted",
-            "package_id": package.id,
-            "accepted_at": package.accepted_at.isoformat() if package.accepted_at else None,
-            "payment_id": payment.id,
-            "milestone_key": payment.milestone_key,
-            "deduction_election_id": election.id,
-            "deduction_method": election.method,
-        },
+        basis=basis,
     )
     activated_at = datetime.now(timezone.utc)
     activate_seat(
@@ -376,7 +411,7 @@ def charge_first_order_seat_fee(
         actor=actor,
         user_id=user.id,
         seat_source="first_delivery",
-        expires_at=_add_one_year(activated_at).isoformat(),
+        expires_at=(seat_expires_at or _add_one_year(activated_at)).isoformat(),
         confirm_password=confirm_password,
     )
     record_event(

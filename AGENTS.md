@@ -4,6 +4,8 @@
 
 ## 红线（违反即事故）
 
+- **首单转正（goal-launch L1，2026-12-27，R1＝A、U1＝B）**　预备交付者只能在 `dispatch/admission_service.py::activate_from_first_delivery` 的项目完成校验后复用 `commercial/billing_service.py::charge_first_order_seat_fee`，不得单独记账或先激活。真实交付包归本人、同项目正实收且已到账并验收、本人书面选定可执行方式、无套餐覆盖或重复收费，缺一即拒。无包 409，交付归属不符 403。自营首单可在派单线人工指派，人工核验不解除无包拦截，不得倒签、虚构交付包或绕过直签渠道限制。此项裁决覆盖 L0 快照中 U1 和 U4 的 L1 等待状态，后续轮次另等授权。
+
 - **AF1 评测面板不是评分器**：拒绝目标 T2-04 允许零预检文本拒绝，不等于拒绝得分；其他目标仍须预检。工具调用 JSON 只修语法、不补造数据，修复须留痕。首请求与纠错重试共用 300 秒总预算，仅桥端另留 5 秒断连宽限；无同次请求的独立上游日志，不判超时原因。
 
 - **somwyn G8/G9 收口轮（2026-11-11，纯运维+文档轮；零代码零迁移零路由零桌面）**：蔡工拍板「1、2 已完成／somwyn 进度 100%」后核实收口——**实测校真两处「清单已录、活体未落」缺口并当场闭合**：①G8/G9 清单「代录完成」节后 4 件（G8 POC 验收表 `0919dae4…`／business-case `81c43114…`／G9 演练记录 `6330d31f…`／Go-Live 实际件 PDF `b389b040…`）未入库 ⇒ **admin 先现算四份文件 sha256 与清单逐位比对（全 MATCH）再 `submit_gate_evidence` 补录**⇒ G8 3/3、G9 5/5 claimed；②蔡工书面批注拍板（G8=proceed／G9=pass）未落库 ⇒ AI 以 `pilot.reviewer` 代录 `decide_gate`（G8 result=pass＋decision=proceed 三态过门；note 全注批注出处、留痕可推翻——**明确批注在先，AI 只转录非代拍**，授权强于 N1 leg3「按推荐项」先例）。**终态：G1–G9 九门全 passed、15/15 任务 completed、项目 status=completed、G-01/G-07 双 CLOSED（somwyn 100% 结项，C 款 3,300 元里程碑触发〔记账模式〕）**。**⑦ 出站闸开闸生效**：部署态 `server/.env` 写 `FDE_AGENT_HOST_EGRESS_GATE_ENABLED=1`＋`FDE_AGENT_HOST_EGRESS_ALLOWLIST=zcode.z.ai,api.z.ai,z.ai,api.minimaxi.com,bigmodel.cn,open.bigmodel.cn`（四探针实测出站集＋GLM API 端点族种子）→ compose recreate → 活体验证容器 env 两键在位＋ready=200；首个宿主 run 的 `agent_egress_audit` 审计事件待下次自然 run 留证；zcode 升级须复测四探针边界不变。台账 v1.15（G-01 行 CLOSED 终态）＋任务书 §6.1 ⑦行/§13 #19/§15 N1 行＋phase-status P2 遗留与排期表 #1/#5＋final-acceptance-checklist #14 → ✅（**18 项全达成**）。口径全不变。
