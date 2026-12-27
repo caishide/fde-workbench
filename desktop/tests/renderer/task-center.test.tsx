@@ -86,6 +86,8 @@ it("requires a password before approving a high-risk DSH operation", async () =>
   renderApp(<App />)
 
   expect(await screen.findByText("待审批操作")).toBeVisible()
+  await userEvent.type(screen.getByRole("searchbox", { name: "搜索任务" }), "无匹配任务")
+  expect(screen.getByText("待审批操作")).toBeVisible()
   await userEvent.setup().click(screen.getByRole("button", { name: "审核并批准" }))
   await userEvent.setup().click(screen.getByRole("button", { name: "确认批准" }))
   expect(await screen.findByRole("alert")).toHaveTextContent("请输入当前密码")
@@ -120,6 +122,38 @@ function mountBoard(options: {
   renderApp(<App />)
   return apiRequest
 }
+
+it("filters locally by task, project, assignee and status without losing the project link", async () => {
+  const api = mountBoard()
+  const user = userEvent.setup()
+  await screen.findByRole("article")
+  const calls = api.mock.calls.length
+  const search = screen.getByRole("searchbox", { name: "搜索任务" })
+  for (const term of ["访谈", "星河", "示例用户"]) {
+    await user.clear(search)
+    await user.type(search, term)
+    expect(screen.getByRole("link", { name: "星河项目" })).toHaveAttribute("href", "#projects/project-1?tab=tasks")
+  }
+  await user.selectOptions(screen.getByLabelText("任务状态"), "completed")
+  expect(screen.queryByRole("article")).toBeNull()
+  await user.click(screen.getByRole("button", { name: "查看全部任务" }))
+  expect(search).toHaveValue("")
+  expect(screen.getByRole("article")).toBeVisible()
+  expect(api).toHaveBeenCalledTimes(calls)
+})
+
+it("retains the status selector in a single lane and removes moved tasks from the filter", async () => {
+  mountBoard()
+  const user = userEvent.setup()
+  await screen.findByRole("article")
+  await user.selectOptions(screen.getByLabelText("任务状态"), "not_started")
+  expect(screen.getByRole("article")).toHaveAttribute("draggable", "false")
+  await user.selectOptions(screen.getByLabelText(`${projectTask.title}的状态`), "in_progress")
+  expect(await screen.findByText(/已移至进行中/)).toBeVisible()
+  expect(screen.queryByRole("article")).toBeNull()
+  await user.click(screen.getByRole("button", { name: "重置" }))
+  expect(within(screen.getByRole("region", { name: "项目任务：进行中" })).getByRole("article")).toBeVisible()
+})
 
 it("shows status swimlanes without a refresh button and supports the keyboard status selector", async () => {
   const apiRequest = mountBoard()

@@ -192,15 +192,79 @@
 /* ---------- 派单页簇（通用骨架） ---------- */
 .dispatch-page {
   display: grid;
-  gap: var(--space-6);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
   min-width: 0;
 }
+.dispatch-page > .breadcrumb { margin: 0; }
+#dispatch-tabpanel > .page { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+#dispatch-tabpanel .table-scroll { border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
+#dispatch-tabpanel :is(.dispatch-profile-table, .dispatch-rules-table) { min-width: 860px; }
+#dispatch-tabpanel .dispatch-rules-table td { white-space: normal; overflow-wrap: anywhere; }
+#dispatch-tabpanel :is(.dispatch-profile-table, .dispatch-rules-table) tr:last-child td { border-bottom: 0; }
+#dispatch-tabpanel :is(button, input, select, textarea, a) { scroll-margin-block: 74px; }
+@container workspace (max-width: 600px) {
+  #dispatch-tabpanel .dialog-actions { flex-wrap: wrap; }
+}
+.dispatch-pool.page { gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
+.dispatch-pool .page-header { flex-direction: row; align-items: flex-start; }
+.dispatch-pool .page-subtitle { margin-top: var(--space-4); color: var(--muted-strong); }
+.dispatch-pool .dispatch-package-card { min-width: 0; padding: 0; box-shadow: var(--shadow-xs); overflow-wrap: anywhere; }
+.dispatch-pool .dispatch-package-card:has([aria-expanded="true"]) { border-color: var(--gold-5); }
+.dispatch-pool .dispatch-package-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(100px, 1fr) minmax(140px, 1fr) auto 18px;
+  grid-template-areas: "identity state schedule amount arrow";
+  align-items: center;
+  gap: var(--space-3);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+}
+.dispatch-pool .dispatch-package-summary:is(:hover, [aria-expanded="true"]) { background: var(--brand-blue-faint); }
+.dispatch-pool .dispatch-package-summary[aria-expanded="true"] { border-radius: var(--radius-md) var(--radius-md) 0 0; }
+.dispatch-pool .dispatch-package-summary > svg { grid-area: arrow; color: var(--muted-strong); }
+.dispatch-pool .dispatch-package-summary[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.package-identity, .package-state, .package-schedule {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+  color: var(--muted-strong);
+  font-size: var(--font-label);
+}
+.package-identity { grid-area: identity; }
+.package-identity strong { color: var(--text); font-size: var(--font-body); }
+.package-state { grid-area: state; }
+.package-schedule { grid-area: schedule; }
+.dispatch-pool .dispatch-seat-amount { grid-area: amount; font-variant-numeric: tabular-nums; }
+.dispatch-pool .dispatch-package-detail {
+  border-top: 1px solid var(--line);
+  grid-template-columns: 90px minmax(0, 1fr) 90px minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-4);
+  margin: 0;
+}
+.dispatch-pool .dispatch-package-detail dt { color: var(--muted-strong); }
+.dispatch-pool .dispatch-package-detail dd:last-child:nth-child(4n + 2) { grid-column: 2 / -1; }
+.dispatch-pool .dispatch-package-card :is(.dispatch-offer-actions, .form-error) { margin: 0; padding: var(--space-4); }
+@container workspace (max-width: 799px) {
+  .dispatch-pool .dispatch-package-summary {
+    grid-template-columns: minmax(0, 1fr) auto 18px;
+    grid-template-areas: "identity state arrow" "schedule amount amount";
+  }
+  .dispatch-pool .dispatch-package-detail { grid-template-columns: 80px minmax(0, 1fr); }
+}
+@container workspace (max-width: 500px) {
+  .dispatch-pool .dispatch-package-summary {
+    grid-template-columns: minmax(0, 1fr) 18px;
+    grid-template-areas: "identity arrow" "state state" "schedule schedule" "amount amount";
+    gap: var(--space-2);
+    padding: var(--space-3);
+  }
+  .dispatch-pool .dispatch-seat-amount { margin-left: 0; }
+  .package-state, .package-schedule { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+}
 .dispatch-tabs {
-  position: sticky;
-  top: 0;
-  z-index: var(--z-sticky);
   display: flex;
-  flex-wrap: wrap;
   gap: var(--space-1);
   margin: 0;
   padding: 5px;
@@ -223,9 +287,9 @@
 }
 .dispatch-tab:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
 .dispatch-tab.active {
-  background: var(--brand-gradient);
+  background: var(--surface-2);
   color: var(--brand-ink);
-  box-shadow: var(--shadow-tab-brand);
+  box-shadow: var(--shadow-inset-gold);
 }
 .dispatch-tab:disabled { cursor: not-allowed; opacity: 0.55; }
 

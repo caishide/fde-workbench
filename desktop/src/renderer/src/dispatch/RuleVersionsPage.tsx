@@ -102,37 +102,39 @@ export function RuleVersionsPage() {
       {payload ? (
         <>
           <h2>版本快照</h2>
-          <table className="dispatch-rules-table">
-            <thead>
-              <tr>
-                <th>版本</th>
-                <th>状态</th>
-                <th>Stage B 权重</th>
-                <th>等级映射分</th>
-                <th>席位份额</th>
-                <th>公示日</th>
-                <th>生效日</th>
-              </tr>
-            </thead>
-            <tbody>
-              {payload.versions.map((row) => (
-                <tr key={row.id}>
-                  <td>v{row.version_no}</td>
-                  <td>{STATUS_LABELS[row.status] || row.status}</td>
-                  <td>{snapshotValue(row.rule_snapshot, "stage_b_weights")}</td>
-                  <td>{snapshotValue(row.rule_snapshot, "level_score_map")}</td>
-                  <td>{snapshotValue(row.rule_snapshot, "seat_shares")}</td>
-                  <td>{row.published_at || "—"}</td>
-                  <td>{row.effective_at || "—"}</td>
-                </tr>
-              ))}
-              {payload.versions.length === 0 ? (
+          <div className="table-scroll" tabIndex={0} role="region" aria-label="规则版本明细">
+            <table className="dispatch-rules-table">
+              <thead>
                 <tr>
-                  <td colSpan={7}>尚无规则版本（撮合将回落只读常数口径，且 422 降级态生效）。</td>
+                  <th>版本</th>
+                  <th>状态</th>
+                  <th>Stage B 权重</th>
+                  <th>等级映射分</th>
+                  <th>席位份额</th>
+                  <th>公示日</th>
+                  <th>生效日</th>
                 </tr>
-              ) : null}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {payload.versions.map((row) => (
+                  <tr key={row.id}>
+                    <td>v{row.version_no}</td>
+                    <td>{STATUS_LABELS[row.status] || row.status}</td>
+                    <td>{snapshotValue(row.rule_snapshot, "stage_b_weights")}</td>
+                    <td>{snapshotValue(row.rule_snapshot, "level_score_map")}</td>
+                    <td>{snapshotValue(row.rule_snapshot, "seat_shares")}</td>
+                    <td>{row.published_at || "—"}</td>
+                    <td>{row.effective_at || "—"}</td>
+                  </tr>
+                ))}
+                {payload.versions.length === 0 ? (
+                  <tr>
+                    <td colSpan={7}>尚无规则版本（撮合将回落只读常数口径，且 422 降级态生效）。</td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
           <h2>只读常数（§6.2 唯一权威表）</h2>
           <pre className="dispatch-constants">{JSON.stringify(payload.constants, null, 2)}</pre>
         </>

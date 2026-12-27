@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 
 import { ApiClientError } from "../api/client"
 import { useAuth } from "../auth/AuthProvider"
+import { ScrollableTabs } from "../common/ScrollableTabs"
 import type { ProjectDetailTab } from "../routing/useHashRoute"
 import { isProjectDto } from "../workbench/runtimeValidation"
 import type { ProjectDto, ProjectTaskDto } from "../workbench/types"
@@ -52,6 +53,7 @@ export function ProjectDetailPage({ projectId, tab, solutionId, solutionMode, op
   const { apiRequest, user } = useAuth()
   const [project, setProject] = useState<ProjectDto | null>(null)
   const [loading, setLoading] = useState(true)
+  const [retry, setRetry] = useState(0)
   const [error, setError] = useState("")
   const [researchDirty, setResearchDirty] = useState(false)
   const [exportingPlan, setExportingPlan] = useState(false)
@@ -81,7 +83,7 @@ export function ProjectDetailPage({ projectId, tab, solutionId, solutionMode, op
     setLoading(true)
     void loadProject().finally(() => { if (active) setLoading(false) })
     return () => { active = false; sequenceRef.current += 1 }
-  }, [loadProject, user?.id])
+  }, [loadProject, user?.id, retry])
 
   const canManage = Boolean(user && project && (user.role === "admin" || (user.id === project.leader_user_id && user.role === "project_lead")))
   const projectMembership = project?.members?.find((member) => member.user_id === user?.id)
@@ -162,7 +164,7 @@ export function ProjectDetailPage({ projectId, tab, solutionId, solutionMode, op
 
   return (
     <div id="project-detail" className={`page-stack${tab === 'delivery' && solutionId ? ' project-secondary-page' : ''}`}>
-      <header className="page-header">
+      <header className="page-header detail-header">
         <div>
           {/* N2：上级 › 当前 文本面包屑——仅展示，不新增路由 */}
           <nav className="breadcrumb" aria-label="面包屑">
@@ -170,27 +172,34 @@ export function ProjectDetailPage({ projectId, tab, solutionId, solutionMode, op
             <span className="breadcrumb-separator" aria-hidden="true">›</span>
             <span aria-current="page">项目详情</span>
           </nav>
-          <p className="eyebrow">项目管理</p><h1>项目详情</h1>{project ? <p className="supporting-copy">{project.name} · {project.enterprise_code}</p> : null}</div>
+          <h1>{project?.name || "项目详情"}</h1>
+          {project ? <p className="supporting-copy">{project.enterprise_code} · {project.industry}</p> : null}
+        </div>
         <div className="page-header-actions">
           {project && canManage ? <button className="secondary-button" type="button" disabled={exportingPlan} onClick={() => { void exportProjectPlan() }}>{exportingPlan ? "正在提交…" : "导出项目计划及进度"}</button> : null}
+          <a className="secondary-button button-link" href="#projects">返回项目列表</a>
         </div>
       </header>
       {exportNotice ? <p className="notice" role="status">{exportNotice}</p> : null}
       {exportError ? <p className="form-error banner" role="alert">{exportError}</p> : null}
-      <div className="project-sticky-navigation">
-      <nav className="detail-tabs" role="tablist" aria-label="项目详情导航">
-        {tabs.map((item, index) => <a key={item.id} id={`project-tab-${item.id}`} href={hrefFor(item.id)} role="tab" aria-controls="project-detail-tabpanel" aria-selected={tab === item.id} tabIndex={tab === item.id ? 0 : -1} className={tab === item.id ? "active" : ""} onKeyDown={(event) => {
-          if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return
-          event.preventDefault()
-          const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : event.key === "ArrowLeft" ? (index - 1 + tabs.length) % tabs.length : (index + 1) % tabs.length
-          const target = event.currentTarget.parentElement?.querySelectorAll<HTMLAnchorElement>('[role="tab"]')[next]
-          target?.focus()
-          target?.click()
-        }}>{item.label}</a>)}
-      </nav>
-      <a className="secondary-button button-link compact" href="#projects">返回项目列表</a>
-      </div>
-      {loading ? <p role="status">正在加载项目详情…</p> : error ? <p className="form-error banner" role="alert">{error}</p> : project ? (
+      <ScrollableTabs selected={tab}>
+        <nav className="detail-tabs" role="tablist" aria-label="项目详情导航">
+          {tabs.map((item, index) => <a key={item.id} id={`project-tab-${item.id}`} href={hrefFor(item.id)} role="tab" aria-controls="project-detail-tabpanel" aria-selected={tab === item.id} tabIndex={tab === item.id ? 0 : -1} className={tab === item.id ? "active" : ""} onKeyDown={(event) => {
+            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return
+            event.preventDefault()
+            const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : event.key === "ArrowLeft" ? (index - 1 + tabs.length) % tabs.length : (index + 1) % tabs.length
+            const target = event.currentTarget.parentElement?.querySelectorAll<HTMLAnchorElement>('[role="tab"]')[next]
+            target?.focus()
+            target?.click()
+          }}>{item.label}</a>)}
+        </nav>
+      </ScrollableTabs>
+      {loading ? <p role="status">正在加载项目详情…</p> : error ? (
+        <div className="form-error banner project-feedback" role="alert">
+          {error}
+          <button type="button" className="secondary-button" onClick={() => setRetry((n) => n + 1)}>重试加载项目详情</button>
+        </div>
+      ) : project ? (
         <div id="project-detail-tabpanel" role="tabpanel" aria-labelledby={`project-tab-${tab}`}>
           {tab === "overview" ? <div className="page-stack"><ProjectOverview project={project} canManage={canManage} onProjectChange={handleProjectChange} onRefresh={loadProject} guidanceSlot={<><ProjectGuidanceCard projectId={project.id} canManage={canManage} /><TranscriptDraftsPanel projectId={project.id} canManage={canManage} /><DiscoveryPanel projectId={project.id} canManage={canManage} /></>} /><ProjectGantt projectId={project.id} /></div> : null}
           {tab === "tasks" ? <div className="page-stack"><TaskTable projectId={project.id} initialTasks={project.tasks ?? []} modules={project.modules} members={project.members ?? []} canManage={canManage} onTasksChange={handleTasksChange} /><TestPlansPanel projectId={project.id} canManage={canManage} tasks={project.tasks ?? []} /></div> : null}

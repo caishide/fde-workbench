@@ -8,6 +8,7 @@ import { MySettlementsPage } from "./MySettlementsPage"
 import { RuleVersionsPage } from "./RuleVersionsPage"
 import { SimulatorPage } from "./SimulatorPage"
 import { useAuth } from "../auth/AuthProvider"
+import { ScrollableTabs } from "../common/ScrollableTabs"
 
 /** P2-1 派单页簇容器 + B1 接单工作台 + B2 调度台 + B3/B5/B6 运维页簇：
  *  九个子页 tab（派单池 / 我的接单 / 我的结算 / 能力档案与产能 / 权重与
@@ -60,35 +61,37 @@ export function DispatchPage({
         <span aria-current="page">派单池</span>
       </nav>
       {/* N3：tab 归一到 ProjectDetailPage 范式——role=tablist + aria-selected + 方向键 */}
-      <nav className="dispatch-tabs" role="tablist" aria-label="派单子页">
-        {visibleTabs.map((item, index) => (
-          <button
-            key={item.key}
-            id={`dispatch-tab-${item.key}`}
-            type="button"
-            role="tab"
-            aria-selected={tab === item.key}
-            aria-controls="dispatch-tabpanel"
-            tabIndex={tab === item.key ? 0 : -1}
-            className={`dispatch-tab${tab === item.key ? " active" : ""}`}
-            onKeyDown={(event) => {
-              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return
-              event.preventDefault()
-              const next =
-                event.key === "Home" ? 0
-                : event.key === "End" ? visibleTabs.length - 1
-                : event.key === "ArrowLeft" ? (index - 1 + visibleTabs.length) % visibleTabs.length
-                : (index + 1) % visibleTabs.length
-              const target = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]
-              target?.focus()
-              target?.click()
-            }}
-            onClick={() => onTabChange(item.key)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </nav>
+      <ScrollableTabs selected={tab}>
+        <nav className="dispatch-tabs" role="tablist" aria-label="派单子页">
+          {visibleTabs.map((item, index) => (
+            <button
+              key={item.key}
+              id={`dispatch-tab-${item.key}`}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.key}
+              aria-controls="dispatch-tabpanel"
+              tabIndex={tab === item.key ? 0 : -1}
+              className={`dispatch-tab${tab === item.key ? " active" : ""}`}
+              onKeyDown={(event) => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return
+                event.preventDefault()
+                const next =
+                  event.key === "Home" ? 0
+                  : event.key === "End" ? visibleTabs.length - 1
+                  : event.key === "ArrowLeft" ? (index - 1 + visibleTabs.length) % visibleTabs.length
+                  : (index + 1) % visibleTabs.length
+                const target = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]
+                target?.focus()
+                target?.click()
+              }}
+              onClick={() => onTabChange(item.key)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+      </ScrollableTabs>
       <div id="dispatch-tabpanel" role="tabpanel" aria-labelledby={`dispatch-tab-${tab}`}>
       {tab === "pool" ? <DispatchPoolPage /> : null}
       {tab === "mine" ? <MyOffersPage /> : null}
