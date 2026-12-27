@@ -97,16 +97,19 @@ export function DispatchPoolPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [expanded, setExpanded] = useState<string | null>(null)
+  const [query, setQuery] = useState("")
+  const [status, setStatus] = useState("")
+  const [mode, setMode] = useState("")
   const [claimingId, setClaimingId] = useState<string | null>(null)
-  const [claimError, setClaimError] = useState("")
+  const [actionError, setActionError] = useState<{ code: string; message: string } | null>(null)
   const [declaringId, setDeclaringId] = useState<string | null>(null)
-  const [declareError, setDeclareError] = useState("")
   const requestSequence = useRef(0)
 
   const load = useCallback(() => {
     const sequence = ++requestSequence.current
     setLoading(true)
     setError("")
+    setActionError(null)
     void apiRequest<unknown>("/api/v1/dispatch/packages", { method: "GET" })
       .then((payload) => {
         if (sequence !== requestSequence.current) return
@@ -116,6 +119,8 @@ export function DispatchPoolPage() {
       })
       .catch((caught: unknown) => {
         if (sequence !== requestSequence.current) return
+        setPackages([])
+        setExpanded(null)
         setError(
           caught instanceof ApiClientError ? caught.message : "派单池加载失败，请稍后重试。"
         )
@@ -134,7 +139,7 @@ export function DispatchPoolPage() {
   const claim = useCallback(
     (row: DispatchPackageView) => {
       setClaimingId(row.id)
-      setClaimError("")
+      setActionError(null)
       void apiRequest<unknown>(`/api/v1/dispatch/packages/${row.id}/claim`, {
         method: "POST",
       })
@@ -143,9 +148,7 @@ export function DispatchPoolPage() {
           load()
         })
         .catch((caught: unknown) => {
-          setClaimError(
-            caught instanceof ApiClientError ? caught.message : "抢单失败，请稍后重试。"
-          )
+          setActionError({ code: row.package_code, message: caught instanceof ApiClientError ? caught.message : "抢单失败，请稍后重试。" })
         })
         .finally(() => setClaimingId(null))
     },
@@ -158,24 +161,35 @@ export function DispatchPoolPage() {
   const toggleAgentAssisted = useCallback(
     (row: DispatchPackageView) => {
       setDeclaringId(row.id)
-      setDeclareError("")
+      setActionError(null)
       void apiRequest<unknown>(`/api/v1/dispatch/packages/${row.id}/agent-assisted`, {
         method: "POST",
         body: { enabled: !row.agent_assisted },
       })
         .then(() => load())
         .catch((caught: unknown) => {
-          setDeclareError(
-            caught instanceof ApiClientError ? caught.message : "协同声明失败，请稍后重试。"
-          )
+          setActionError({ code: row.package_code, message: caught instanceof ApiClientError ? caught.message : "协同声明失败，请稍后重试。" })
         })
         .finally(() => setDeclaringId(null))
     },
     [apiRequest, load]
   )
 
+  const term = query.trim().toLowerCase()
+  const visible = packages.filter((row) =>
+    (!status || row.dispatch_status === status) &&
+    (!mode || row.dispatch_mode === mode) &&
+    (!term || [row.package_code, row.scope_summary, row.client_code, row.client_city]
+      .some((value) => typeof value === "string" && value.toLowerCase().includes(term)))
+  )
+  function resetFilters() {
+    setQuery("")
+    setStatus("")
+    setMode("")
+  }
+
   return (
-    <section className="page" aria-label="派单池">
+    <section className="page dispatch-pool" aria-label="派单池">
       <header className="page-header">
         <div>
           <h1>派单池</h1>
@@ -183,21 +197,44 @@ export function DispatchPoolPage() {
             只显示你有权查看的交付包。交付方席位金额为发布时估算，实际结算以到账金额和适用规则为准。
           </p>
         </div>
-        <button className="secondary-button" type="button" onClick={load}>
-          刷新
+        <button className="secondary-button" type="button" disabled={loading} onClick={load}>
+          {loading ? "加载中…" : "刷新"}
         </button>
       </header>
-      {loading ? <p className="muted">加载中…</p> : null}
+      <div className="work-filters" role="search" aria-label="筛选交付包">
+        <label className="field">搜索交付包
+          <input type="search" placeholder="包号、范围、客户代号或城市" value={query} onChange={(event) => setQuery(event.target.value)} />
+        </label>
+        <label className="field">派单状态
+          <select aria-label="派单状态" value={status} onChange={(event) => setStatus(event.target.value)}>
+            <option value="">全部状态</option>
+            {Object.entries(STATUS_LABELS).map(([key, name]) => <option value={key} key={key}>{name}</option>)}
+          </select>
+        </label>
+        <label className="field">派单方式
+          <select aria-label="派单方式" value={mode} onChange={(event) => setMode(event.target.value)}>
+            <option value="">全部方式</option>
+            {Object.entries(MODE_LABELS).map(([key, name]) => <option value={key} key={key}>{name}</option>)}
+          </select>
+        </label>
+        <button type="button" className="secondary-button" disabled={!query && !mode && !status} onClick={resetFilters}>重置</button>
+        <span role="status">{!error && !loading ? `显示 ${visible.length} / ${packages.length} 个交付包` : null}</span>
+      </div>
       {error ? (
         <p className="error-text" role="alert">
           {error}
         </p>
       ) : null}
       {!loading && !error && packages.length === 0 ? (
-        <p className="muted">暂无被授权的交付包。</p>
+        <p className="empty-state">暂无被授权的交付包。</p>
+      ) : null}
+      {!loading && packages.length > 0 && !visible.length ? (
+        <div className="empty-state">没有符合条件的交付包。
+          <button type="button" className="text-button" onClick={resetFilters}>查看全部交付包</button>
+        </div>
       ) : null}
       <ul className="dispatch-package-list">
-        {packages.map((row) => (
+        {visible.map((row) => (
           <li key={row.package_code} className="dispatch-package-card">
             <button
               type="button"
@@ -207,15 +244,26 @@ export function DispatchPoolPage() {
                 setExpanded(expanded === row.package_code ? null : row.package_code)
               }
             >
-              <strong>{row.package_code}</strong>
-              <span>{row.scope_summary || "（无范围摘要）"}</span>
-              <span className="muted">
-                {STATUS_LABELS[row.dispatch_status] || row.dispatch_status} ·{" "}
-                {MODE_LABELS[row.dispatch_mode] || row.dispatch_mode} · 第 {row.dispatch_round} 轮
+              <span className="package-identity">
+                <strong>{row.package_code}</strong>
+                <span>{row.scope_summary || "（无范围摘要）"}</span>
+              </span>
+              <span className="package-state">
+                <span className={`badge ${row.dispatch_status === "accepted" ? "success" : row.dispatch_status === "published" ? "info" : "muted"}`}>
+                  {STATUS_LABELS[row.dispatch_status] || row.dispatch_status}
+                </span>
+                <span>{MODE_LABELS[row.dispatch_mode] || row.dispatch_mode} · 第 {row.dispatch_round} 轮</span>
+              </span>
+              <span className="package-schedule">
+                <span>{row.onsite_required ? `需到场 · ${row.client_city || "城市待定"}` : row.onsite_required === false ? "远程交付" : "到场要求待定"}</span>
+                <span>{row.deadline ? `截止 ${row.deadline}` : "截止时间待定"}</span>
               </span>
               <span className="dispatch-seat-amount">
                 交付方席位 {formatSeatAmount(row.delivery_seat_amount)}
               </span>
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                <path d="m4 7 6 6 6-6" />
+              </svg>
             </button>
             {expanded === row.package_code ? (
               <dl className="dispatch-package-detail">
@@ -293,7 +341,7 @@ export function DispatchPoolPage() {
                 <button
                   type="button"
                   className="secondary-button"
-                  disabled={declaringId !== null}
+                  disabled={loading || declaringId !== null}
                   onClick={() => toggleAgentAssisted(row)}
                 >
                   {declaringId === row.id
@@ -314,27 +362,20 @@ export function DispatchPoolPage() {
                 <button
                   type="button"
                   className="primary-button"
-                  disabled={claimingId !== null}
+                  disabled={loading || claimingId !== null}
                   onClick={() => claim(row)}
                 >
                   {claimingId === row.id ? "抢单中…" : "抢单"}
                 </button>
-                <span className="muted">开闸判定在服务端（§6.4 三条件 + 城市开关）。</span>
+                <span className="muted">提交时将核验抢单资格和所在城市的开放状态。</span>
               </div>
+            ) : null}
+            {actionError?.code === row.package_code ? (
+              <p className="form-error" role="alert">{actionError.message}</p>
             ) : null}
           </li>
         ))}
       </ul>
-      {claimError ? (
-        <p className="error-text" role="alert">
-          {claimError}
-        </p>
-      ) : null}
-      {declareError ? (
-        <p className="error-text" role="alert">
-          {declareError}
-        </p>
-      ) : null}
     </section>
   )
 }

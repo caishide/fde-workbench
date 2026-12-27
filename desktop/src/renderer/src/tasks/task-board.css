@@ -3,8 +3,31 @@
    与全局设计令牌脱节，导致看板页与其它页面观感割裂。
    现已全部改走 styles.css 的令牌，视觉体系与全站统一。 */
 
-.task-center-page { min-width: 0; }
-.task-board-group { margin-top: var(--space-8); min-width: 0; }
+.page.task-center-page { min-width: 0; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+.task-center-page .page-heading { align-items: center; gap: var(--space-1); }
+.task-center-page h1 { margin: 0; }
+.task-center-summary { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.task-center-summary button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: var(--radius-sm);
+  color: var(--muted-strong);
+  cursor: pointer;
+}
+.task-center-summary strong { font-variant-numeric: tabular-nums; }
+.task-center-summary button:hover { border-color: var(--line-strong); }
+.task-center-summary [aria-pressed="true"] { color: var(--on-dark-primary); background: var(--brand-ink); font-weight: var(--weight-semibold); }
+.task-center-summary [aria-pressed="true"] strong { color: var(--brand-gold-bright); }
+.task-center-page .work-filters .field:first-child { max-width: 480px; }
+.task-center-page .work-filters > [role="status"] { margin-left: auto; }
+.task-board-group { min-width: 0; }
+.task-board-meta a { color: var(--blue-ink); text-underline-offset: 3px; }
+.task-board-meta a:hover { color: var(--text); }
 .task-board-heading {
   display: flex;
   align-items: baseline;
@@ -17,16 +40,21 @@
 .task-board-heading p { margin: 0; color: var(--muted); font-size: var(--font-label); line-height: var(--lh-relaxed); }
 .task-board-lanes {
   display: grid;
-  grid-template-columns: repeat(5, minmax(240px, 1fr));
-  gap: var(--space-4);
+  grid-template-columns: repeat(5, minmax(195px, 1fr));
+  gap: var(--space-2);
   overflow-x: auto;
   padding-bottom: var(--space-3);
   align-items: start;
 }
-.task-board-lanes.automation { grid-template-columns: repeat(3, minmax(260px, 1fr)); }
+.task-board-lanes.automation { grid-template-columns: repeat(3, minmax(215px, 1fr)); }
+.task-board-lanes:not(.single-status) { max-height: 68vh; overflow-y: auto; overscroll-behavior-x: contain; }
+.task-board-lanes:not(.single-status) .task-board-lane-heading { position: sticky; top: 0; background: var(--surface-2); z-index: var(--z-base); }
+.task-board-lanes :is(a, button, select) { scroll-margin-block: var(--space-10); }
+.task-board-lanes.single-status { grid-template-columns: minmax(0, 1fr); }
+.single-status .task-board-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); align-items: start; }
 .task-board-lane {
-  min-height: 250px;
-  padding: var(--space-3);
+  min-width: 0;
+  padding: var(--space-2);
   background: var(--surface-2);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
@@ -51,10 +79,10 @@
 .task-board-dot.blocked, .task-board-dot.paused { background: var(--warning-border); }
 .task-board-dot.completed { background: var(--success); }
 .task-board-cards { display: grid; gap: 10px; }
-.task-board-empty { margin: 42px 0; text-align: center; color: var(--muted); font-size: var(--font-label); }
+.task-board-empty { margin: var(--space-4) 0; text-align: center; color: var(--muted-strong); font-size: var(--font-label); }
 .task-board-card {
   min-width: 0;
-  padding: var(--space-4);
+  padding: var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface);
@@ -114,10 +142,10 @@
   max-width: 100%;
   min-width: 76px;
   min-height: var(--control-height-sm);
-  padding: 4px 10px;
+  padding: 4px 6px;
   text-align: center;
   text-align-last: center;
-  appearance: none;
+  appearance: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius-xs);
   color: var(--text);
@@ -158,6 +186,21 @@
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+.task-board-status-select { position: relative; }
+@container workspace (max-width: 1006px) {
+  .task-board-lanes { grid-template-columns: repeat(5, minmax(232px, 1fr)); }
+}
+@container workspace (max-width: 660px) {
+  .task-center-page .approval-confirm { min-width: 0; }
+  .task-center-summary { flex-wrap: nowrap; gap: var(--space-1); }
+  .task-center-summary button { display: grid; flex: 1; padding-inline: var(--space-1); gap: var(--space-1); font-size: var(--font-caption); }
+  .task-center-summary button:last-child { flex: 1.4; }
+  .task-center-summary strong { font-size: var(--font-section); }
+  .task-board-lanes:not(.single-status) { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: min(90%, 300px); scroll-snap-type: x proximity; }
+  .task-board-lane { scroll-snap-align: start; }
+  .task-board-heading { flex-direction: column; align-items: flex-start; gap: var(--space-1); }
+  .task-center-page .work-filters > [role="status"] { margin-left: 0; }
 }
 .task-board-dialog-backdrop {
   position: fixed;

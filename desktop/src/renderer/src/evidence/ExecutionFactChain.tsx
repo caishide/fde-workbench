@@ -178,7 +178,7 @@ export function ExecutionFactChain({ projectId }: { projectId: string }) {
 
   return (
     <div className="page-stack">
-      <section className="panel">
+      <section className="panel fact-chain-panel">
         <div className="panel-heading">
           <div>
             <h2>执行事实链</h2>
@@ -192,6 +192,7 @@ export function ExecutionFactChain({ projectId }: { projectId: string }) {
               <button
                 key={entry.key || "all"}
                 type="button"
+                aria-pressed={filter === entry.key}
                 className={filter === entry.key ? "primary-button" : "secondary-button"}
                 onClick={() => setFilter(entry.key)}
               >
@@ -218,44 +219,46 @@ export function ExecutionFactChain({ projectId }: { projectId: string }) {
                 无记录——外部完成但无真实回执的事项不会在此编造展示
               </p>
             ) : (
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th scope="col">类型</th>
-                    <th scope="col">内容</th>
-                    <th scope="col">时间</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {facts.items.map((item) => {
-                    const line = factLine(item)
-                    return (
-                      <Fragment key={`${item.fact_type}-${item.id}`}>
-                        <tr>
-                          <td>
-                            <span className={FACT_TYPE_BADGE[item.fact_type]}>
-                              {FACT_TYPE_LABEL[item.fact_type]}
-                            </span>
-                            {item.fact_type === "ai_call_audit" ? (
-                              <span className="badge muted">账号维度</span>
-                            ) : null}
-                          </td>
-                          <td>
-                            <strong>{line.title}</strong>
-                            {line.meta ? (
-                              <>
-                                <br />
-                                <span className="muted">{line.meta}</span>
-                              </>
-                            ) : null}
-                          </td>
-                          <td>{formatTime(timeOf(item))}</td>
-                        </tr>
-                      </Fragment>
-                    )
-                  })}
-                </tbody>
-              </table>
+              <div className="table-scroll" tabIndex={0} role="region" aria-label="执行事实明细">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">类型</th>
+                      <th scope="col">内容</th>
+                      <th scope="col">时间</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {facts.items.map((item) => {
+                      const line = factLine(item)
+                      return (
+                        <Fragment key={`${item.fact_type}-${item.id}`}>
+                          <tr>
+                            <td>
+                              <span className={FACT_TYPE_BADGE[item.fact_type]}>
+                                {FACT_TYPE_LABEL[item.fact_type]}
+                              </span>
+                              {item.fact_type === "ai_call_audit" ? (
+                                <span className="badge muted">账号维度</span>
+                              ) : null}
+                            </td>
+                            <td>
+                              <strong>{line.title}</strong>
+                              {line.meta ? (
+                                <>
+                                  <br />
+                                  <span className="muted">{line.meta}</span>
+                                </>
+                              ) : null}
+                            </td>
+                            <td>{formatTime(timeOf(item))}</td>
+                          </tr>
+                        </Fragment>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
           </>
         ) : null}

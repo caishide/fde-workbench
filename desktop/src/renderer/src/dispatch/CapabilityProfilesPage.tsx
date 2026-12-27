@@ -184,66 +184,68 @@ export function CapabilityProfilesPage() {
         <p className="muted">供给池暂无档案。</p>
       ) : null}
       {notice ? <p role="status">{notice}</p> : null}
-      <table className="dispatch-profile-table">
-        <thead>
-          <tr>
-            <th>交付方</th>
-            <th>等级</th>
-            <th>四域（认知/场景/AI/保障）</th>
-            <th>常驻城市</th>
-            <th>行业标签</th>
-            <th>在途/上限</th>
-            <th>负载</th>
-            <th>档案状态</th>
-            <th>派单启用</th>
-            {isAdmin ? <th>操作</th> : null}
-          </tr>
-        </thead>
-        <tbody>
-          {profiles.map((row) => (
-            <tr key={row.user_id}>
-              <td>{row.display_name || row.username}</td>
-              <td>{row.level ? LEVEL_LABELS[row.level] || row.level : "未定级"}</td>
-              <td>
-                {row.scores.biz_cognition}/{row.scores.scenario_eng}/
-                {row.scores.ai_tech}/{row.scores.delivery_assure}
-              </td>
-              <td>{row.home_city || "—"}</td>
-              <td>{row.industry_tags.length ? row.industry_tags.join("、") : "—"}</td>
-              <td>
-                {row.in_hand}/{row.capacity_cap}
-              </td>
-              <td>
-                <span
-                  className={`load-bar${loadLevel(row) >= 1 ? " load-full" : ""}`}
-                  role="img"
-                  aria-label={`负载 ${Math.round(loadLevel(row) * 100)}%`}
-                >
-                  {Math.round(loadLevel(row) * 100)}%
-                </span>
-              </td>
-              <td>{row.status}</td>
-              <td>{row.is_active === true ? "已启用" : row.is_active === false ? "未启用" : "未知"}</td>
-              {isAdmin ? (
-                <td>
-                  {row.can_enable === true && row.is_active === false && row.status === "active" ? (
-                    <UiButton
-                      disabled={loading || Boolean(error) || actionOpen}
-                      onClick={() => {
-                        setNotice("")
-                        setTarget(row)
-                      }}
-                      aria-label={`启用派单档案：${row.display_name || row.username}`}
-                    >
-                      启用派单档案
-                    </UiButton>
-                  ) : "—"}
-                </td>
-              ) : null}
+      <div className="table-scroll" tabIndex={0} role="region" aria-label="交付方档案和负载">
+        <table className="dispatch-profile-table">
+          <thead>
+            <tr>
+              <th>交付方</th>
+              <th>等级</th>
+              <th>四域（认知/场景/AI/保障）</th>
+              <th>常驻城市</th>
+              <th>行业标签</th>
+              <th>在途/上限</th>
+              <th>负载</th>
+              <th>档案状态</th>
+              <th>派单启用</th>
+              {isAdmin ? <th>操作</th> : null}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {profiles.map((row) => (
+              <tr key={row.user_id}>
+                <td>{row.display_name || row.username}</td>
+                <td>{row.level ? LEVEL_LABELS[row.level] || row.level : "未定级"}</td>
+                <td>
+                  {row.scores.biz_cognition}/{row.scores.scenario_eng}/
+                  {row.scores.ai_tech}/{row.scores.delivery_assure}
+                </td>
+                <td>{row.home_city || "—"}</td>
+                <td>{row.industry_tags.length ? row.industry_tags.join("、") : "—"}</td>
+                <td>
+                  {row.in_hand}/{row.capacity_cap}
+                </td>
+                <td>
+                  <span
+                    className={`load-bar${loadLevel(row) >= 1 ? " load-full" : ""}`}
+                    role="img"
+                    aria-label={`负载 ${Math.round(loadLevel(row) * 100)}%`}
+                  >
+                    {Math.round(loadLevel(row) * 100)}%
+                  </span>
+                </td>
+                <td>{row.status}</td>
+                <td>{row.is_active === true ? "已启用" : row.is_active === false ? "未启用" : "未知"}</td>
+                {isAdmin ? (
+                  <td>
+                    {row.can_enable === true && row.is_active === false && row.status === "active" ? (
+                      <UiButton
+                        disabled={loading || Boolean(error) || actionOpen}
+                        onClick={() => {
+                          setNotice("")
+                          setTarget(row)
+                        }}
+                        aria-label={`启用派单档案：${row.display_name || row.username}`}
+                      >
+                        启用派单档案
+                      </UiButton>
+                    ) : "—"}
+                  </td>
+                ) : null}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {actionOpen && isAdmin ? (
         <Modal
           title={registering ? "登记派单档案" : "启用派单档案"}

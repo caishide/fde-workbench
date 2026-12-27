@@ -122,6 +122,46 @@ it("isWorkbenchManifest 守卫：缺键/非数组拒绝、全数组键接受", (
   ).toBe(true)
 })
 
+it("按包号、客户城市、状态和方式筛选，刷新保留条件及展开项", async () => {
+  mocks.apiRequest.mockResolvedValue([
+    packageRow(),
+    packageRow({ package_code: "PKG-B2", client_city: "南京", dispatch_mode: "claim", dispatch_status: "accepted" }),
+  ])
+  render(<DispatchPage tab="pool" onTabChange={() => {}} />)
+  const user = userEvent.setup()
+  await screen.findByText("PKG-B2")
+  const input = screen.getByRole("searchbox", { name: "搜索交付包" })
+  await user.type(input, "pkg-b")
+  expect(screen.queryByText("PKG-AB12CD34-01")).toBeNull()
+  await user.clear(input)
+  await user.type(input, "南京")
+  await user.selectOptions(screen.getByLabelText("派单方式"), "claim")
+  await user.selectOptions(screen.getByLabelText("派单状态"), "published")
+  await user.click(screen.getByRole("button", { name: "查看全部交付包" }))
+  expect(input).toHaveValue("")
+  expect(screen.getByText("PKG-AB12CD34-01")).toBeVisible()
+  await user.selectOptions(screen.getByLabelText("派单方式"), "claim")
+  await user.click(screen.getByText("PKG-B2"))
+  expect(mocks.apiRequest).toHaveBeenCalledTimes(1)
+  await user.click(screen.getByRole("button", { name: "刷新" }))
+  expect(await screen.findByText("显示 1 / 2 个交付包")).toBeVisible()
+  expect(screen.getByText("口径条款逐项可判")).toBeVisible()
+  expect(screen.queryByRole("button", { name: "抢单" })).toBeNull()
+})
+
+it("抢单失败就近显示，刷新失败后移除过期交付包和操作", async () => {
+  mocks.apiRequest.mockResolvedValueOnce([packageRow({ id: "a", dispatch_mode: "claim" })])
+    .mockRejectedValue(new Error("offline"))
+  render(<DispatchPage tab="pool" onTabChange={() => {}} />)
+  await userEvent.click(await screen.findByText("PKG-AB12CD34-01"))
+  await userEvent.click(screen.getByRole("button", { name: "抢单" }))
+  expect(await screen.findByRole("alert")).toHaveTextContent("抢单失败")
+  expect(screen.getByRole("listitem")).toContainElement(screen.getByRole("alert"))
+  await userEvent.click(screen.getByRole("button", { name: "刷新" }))
+  expect(await screen.findByText(/派单池加载失败/)).toBeVisible()
+  expect(screen.queryByRole("button", { name: "抢单" })).toBeNull()
+})
+
 it("派单池空态与错误路径", async () => {
   mocks.apiRequest.mockImplementation(async (path: string) => {
     if (String(path) === "/api/v1/dispatch/packages") return []

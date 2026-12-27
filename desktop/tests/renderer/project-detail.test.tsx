@@ -863,6 +863,29 @@ describe("project detail workspace", () => {
     expect(screen.getByRole("tab", { name: "任务" })).toHaveAttribute("aria-selected", "true")
   })
 
+  it("keeps focus on keyboard-selected tabs across hash remounts", async () => {
+    renderProjectDetail({ role: "viewer", tab: "overview" })
+    const user = userEvent.setup()
+    const tabs = await screen.findByRole("tablist", { name: "项目详情导航" })
+    within(tabs).getByRole("tab", { name: "概览" }).focus()
+    await user.keyboard("{End}")
+    await waitFor(() => expect(screen.getByRole("tab", { name: "项目管理", selected: true })).toHaveFocus())
+    await user.keyboard("{Home}")
+    await waitFor(() => expect(screen.getByRole("tab", { name: "概览", selected: true })).toHaveFocus())
+  })
+
+  it("retries the same detail after a rejected response without granting edit access", async () => {
+    let first = true
+    renderProjectDetail({ role: "viewer", tab: "overview", projectDetail: () => {
+      if (!first) return project
+      first = false
+      return { ...project, id: "wrong-project" }
+    } })
+    await userEvent.click(await screen.findByRole("button", { name: "重试加载项目详情" }))
+    expect(await screen.findByRole("heading", { name: project.name })).toBeVisible()
+    expect(screen.queryByRole("button", { name: "更新项目状态" })).toBeNull()
+  })
+
   it("rejects a malformed project task tree instead of rendering partial detail", async () => {
     renderProjectDetail({
       role: "viewer",

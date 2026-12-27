@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 
 import logo from "../assets/logo-caigong-fde.svg"
 import { BRAND_NAME, BRAND_SUBTITLE } from "../../../shared/brand"
@@ -31,7 +31,18 @@ export function AppShell({
   const [menuOpen, setMenuOpen] = useState(false)
   const menuToggle = useRef<HTMLButtonElement>(null)
   const nav = useRef<HTMLElement>(null)
+  const workspace = useRef<HTMLElement>(null)
+  const focusedTab = useRef<HTMLElement | null>(null)
   const [appVersion, setAppVersion] = useState("")
+
+  // 路由边界按 hash 重新挂载。只有焦点所在的页签被替换时才恢复键盘焦点。
+  useLayoutEffect(() => {
+    const previous = focusedTab.current
+    focusedTab.current = null
+    if (!previous || previous.isConnected || document.activeElement !== document.body) return
+    const current = workspace.current?.querySelector<HTMLElement>('.scrollable-tabs [aria-selected="true"]')
+    if (current?.id === previous.id) current.focus({ preventScroll: true })
+  }, [route])
 
   useEffect(() => {
     const query = window.matchMedia?.(NARROW_SCREEN)
@@ -186,7 +197,9 @@ export function AppShell({
           </div>
         </div>
       </aside>
-      <main className="workspace">{children}</main>
+      <main className="workspace" ref={workspace} onFocusCapture={(event) => {
+        focusedTab.current = event.target.closest<HTMLElement>('.scrollable-tabs [role="tab"]')
+      }}>{children}</main>
       <AIServerChat route={route} />
     </div>
   )

@@ -359,31 +359,33 @@ export function CommercialBoard({ projectId, canManage, isLeader = false }: Comm
             ) : null}
           </div>
         ) : null}
-        <table className="payment-table">
-          <thead>
-            <tr>
-              <th>里程碑</th>
-              <th>款项</th>
-              <th>金额</th>
-              <th>状态</th>
-              <th>到期 / 到账</th>
-              <th>催款级</th>
-              {canManage ? <th>操作</th> : null}
-            </tr>
-          </thead>
-          <tbody>
-            {(board?.payments ?? []).map((payment) => (
-              <PaymentRow key={payment.id} payment={payment} canManage={canManage} isAdmin={isAdmin} isLeader={isLeader} post={post} mutate={mutate} recordReceipt={recordReceipt} />
-            ))}
-            {(board?.payments ?? []).length === 0 ? (
+        <div className="table-scroll" tabIndex={0} role="region" aria-label="收款计划明细">
+          <table className="payment-table">
+            <thead>
               <tr>
-                <td colSpan={canManage ? 7 : 6} className="supporting-copy">
-                  暂无收款计划。B 试点按 50/50 生成两行（G4 预付 / G8 尾款）。
-                </td>
+                <th>里程碑</th>
+                <th>款项</th>
+                <th>金额</th>
+                <th>状态</th>
+                <th>到期 / 到账</th>
+                <th>催款级</th>
+                {canManage ? <th>操作</th> : null}
               </tr>
-            ) : null}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {(board?.payments ?? []).map((payment) => (
+                <PaymentRow key={payment.id} payment={payment} canManage={canManage} isAdmin={isAdmin} isLeader={isLeader} post={post} mutate={mutate} recordReceipt={recordReceipt} />
+              ))}
+              {(board?.payments ?? []).length === 0 ? (
+                <tr>
+                  <td colSpan={canManage ? 7 : 6} className="supporting-copy">
+                    暂无收款计划。B 试点按 50/50 生成两行（G4 预付 / G8 尾款）。
+                  </td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
       </section>
 
       {isAdmin ? <SettlementAdminPanel key={projectId} projectId={projectId} refreshKey={settlementRefresh} /> : null}

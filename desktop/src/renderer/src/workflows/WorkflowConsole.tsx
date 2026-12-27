@@ -426,7 +426,7 @@ export function WorkflowConsole({ projectId, canManage, isAdmin = false }: Workf
               <p>编译草稿直接落库为 draft 定义；AI 起草为返件式零落库，就地预览并人工采纳后才是定义。</p>
             </div>
           </div>
-          <div className="page-stack">
+          <div className="page-stack workflow-draft-fields">
             <label>
               交付方案（approved/published）
               <select
