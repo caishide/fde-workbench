@@ -52,7 +52,7 @@ from fde_api.commercial.org_read_scope import (
     resource_visibility,
     visible_user_ids_query,
 )
-from fde_api.commercial.service import CommercialServiceError
+from fde_api.commercial.service import CommercialServiceError, lock_entitlement
 from fde_api.dispatch.models import (
     DeliveryPackage,
     DeliverySettlement,
@@ -540,6 +540,59 @@ def insert_revenue_entry(
     return entry
 
 
+def _lock_manual_seat(
+    session: Session, user_id: object, linked: dict[str, str | None],
+    seat_source: str | None, original: CommercialRevenueLedger | None,
+) -> datetime | None:
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise _error("invalid_request", "个人席位费必须指定计费对象 subject_user_id。")
+    # 首单先锁交付包、收款，再锁权益。提前取得 INSERT 需要的外键锁，避免反序等待。
+    for model, key in ((DeliveryPackage, "delivery_package_id"), (Payment, "payment_id")):
+        if linked[key] is not None:
+            found = session.scalar(
+                select(model.id).where(model.id == linked[key]).with_for_update(read=True, key_share=True)
+            )
+            if found is None:
+                raise _error("linked_object_not_found", f"{key} 指向的对象不存在。", 404)
+    seat = lock_entitlement(session, user_id)
+    now = datetime.now(timezone.utc)
+    corrected_at = None
+    if seat.seat_status == "active" and (seat.seat_expires_at is None or seat.seat_expires_at > now):
+        # H-02 作废不撤销权益。只准更正本次激活所覆盖的已作废套餐，不能借冲正续期。
+        if not (
+            original is not None
+            and original.subject_type == "seat_fee"
+            and original.subject_user_id == user_id
+            and seat_source is not None
+            and seat_source == seat.seat_source == (original.seat_source or original.package_code)
+            and seat.seat_activated_at is not None
+            and now - timedelta(days=365) <= original.occurred_at <= seat.seat_activated_at
+            and original.voided_at is not None
+            and original.voided_at >= seat.seat_activated_at
+        ):
+            raise _error("seat_already_active", "该用户年度席位已激活，不重复记账。", 409)
+        corrected_at = original.occurred_at
+    require_unbilled_seat_year(session, user_id, now)
+    return corrected_at
+
+
+def require_unbilled_seat_year(session: Session, user_id: str, now: datetime) -> None:
+    """持本人权益锁后检查 H-03 年度窗口。保留过期历史，未激活也可能已付费。"""
+    existing = session.scalar(
+        select(CommercialRevenueLedger.id).where(
+            CommercialRevenueLedger.subject_user_id == user_id,
+            CommercialRevenueLedger.subject_type == "seat_fee",
+            CommercialRevenueLedger.status.in_(("recorded", "reconciled")),
+            CommercialRevenueLedger.occurred_at >= now - timedelta(days=365),
+            (CommercialRevenueLedger.line_item == "software_subscription")
+            | CommercialRevenueLedger.package_code.is_not(None)
+            | CommercialRevenueLedger.seat_source.is_not(None),
+        ).limit(1)
+    )
+    if existing is not None:
+        raise _error("seat_fee_already_charged", "该用户年度席位费已入账，不重复收取。", 409)
+
+
 def record_revenue_entry(
     session: Session,
     *,
@@ -591,16 +644,14 @@ def record_revenue_entry(
         raise _error("invalid_fee_key", f"fee_key 必须是 {'/'.join(CHARGEABLE_FEE_KEYS)} 之一或 null。")
 
     pkg_code = package_code if isinstance(package_code, str) else None
+    if package_code is not None and pkg_code not in REVENUE_PACKAGE_CODES:
+        raise _error("invalid_package_code", f"package_code 必须是 {'/'.join(REVENUE_PACKAGE_CODES)} 之一。")
     seat_src = seat_source if isinstance(seat_source, str) else None
-    if seat_src is None and pkg_code is not None:
-        seat_src = REVENUE_PACKAGES[pkg_code]["seat_source"]
-    if seat_src is not None and seat_src not in SEAT_SOURCES:
+    if seat_source is not None and seat_src not in SEAT_SOURCES:
         raise _error(
             "invalid_seat_source",
             "seat_source 必须是 first_delivery/bootcamp_practical/bootcamp_mentorship 之一。",
         )
-    if pkg_code is not None and pkg_code not in REVENUE_PACKAGE_CODES:
-        raise _error("invalid_package_code", f"package_code 必须是 {'/'.join(REVENUE_PACKAGE_CODES)} 之一。")
     if subject_type == "seat_fee" and (
         pkg_code == "first_delivery" or seat_source == "first_delivery"
     ):
@@ -609,6 +660,12 @@ def record_revenue_entry(
             "首单席位费必须经首单扣费闸记账（验收 + 书面选定 + 不重复收检查）。",
             409,
         )
+    if pkg_code is not None:
+        expected_source = REVENUE_PACKAGES[pkg_code]["seat_source"]
+        if subject_type == "seat_fee" and seat_src is not None and seat_src != expected_source:
+            raise _error("invalid_seat_source", "席位来源与套餐不一致。")
+        if seat_src is None:
+            seat_src = expected_source
 
     linked = _resolve_linked_objects(
         session,
@@ -634,6 +691,7 @@ def record_revenue_entry(
     reversal_id = reversal_of_id.strip() if isinstance(reversal_of_id, str) and reversal_of_id.strip() else None
     if reversal_of_id is not None and reversal_id is None:
         raise _error("invalid_request", "reversal_of_id 必须是科目行 id 或 null。")
+    original = None
     if reversal_id is not None:
         original = session.get(CommercialRevenueLedger, reversal_id)
         if original is None:
@@ -769,6 +827,13 @@ def record_revenue_entry(
         if isinstance(value, str) and value and session.get(User, value) is None:
             raise _error("user_not_found", f"{field} 指向的用户不存在。", 404)
 
+    # 无套餐标记的个人软件订阅也占用本年度。企业订阅、用量和无归属的普通科目不占用。
+    corrected_at = None
+    if subject_type == "seat_fee" and (
+        seat_src is not None or (line_item == "software_subscription" and subject_user_id is not None)
+    ):
+        corrected_at = _lock_manual_seat(session, subject_user_id, linked, seat_src, original)
+
     entry = insert_revenue_entry(
         session,
         actor=actor,
@@ -793,6 +858,7 @@ def record_revenue_entry(
         source_uri=uri,
         content_hash=digest,
         reversal_of_id=reversal_id,
+        occurred_at=corrected_at,
     )
     if rule is not None:
         entry.split_rule_id = rule.id
