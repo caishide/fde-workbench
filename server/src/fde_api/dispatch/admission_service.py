@@ -12,7 +12,7 @@
   ＋席位激活（复用 ``commercial.activate_seat`` 原语，H-03 互校闸照走）
   ＋申请单转 ``activated``。
 
-**闸位不变量**（全部 fail-closed 409）：
+**闸位不变量**（不满足即拒绝）：
 
 - 一人同一时刻至多一张在途单（submitted/provisional 部分唯一索引兜底）；
 - 审核只接受 ``submitted``；转正只接受 ``provisional``；
@@ -36,7 +36,13 @@ from sqlalchemy.orm import Session
 from fde_api.auth.confirm_throttle import confirm_attempts_blocked, record_confirm_failure
 from fde_api.auth.models import ROLE_FDE_ENGINEER, ROLE_ADMIN, User
 from fde_api.auth.passwords import verify_password
-from fde_api.dispatch.models import DELIVERER_ADMISSION_STATUSES, DelivererAdmission, FdeProfile
+from fde_api.dispatch.errors import DispatchServiceError
+from fde_api.dispatch.models import (
+    DELIVERER_ADMISSION_STATUSES,
+    DelivererAdmission,
+    DeliveryPackage,
+    FdeProfile,
+)
 from fde_api.projects.events import record_event
 
 # 注：commercial.models 顶层导入会造成 commercial↔dispatch 包级导入环
@@ -49,14 +55,8 @@ PROVISIONAL_SEAT_DAYS = 365
 _IN_FLIGHT = ("submitted", "provisional")
 
 
-class AdmissionServiceError(Exception):
-    """入池申请单服务错误（code/message/status 三元，路由层统一转 JSON）。"""
-
-    def __init__(self, code: str, message: str, status: int = 400) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.status = status
+class AdmissionServiceError(DispatchServiceError):
+    """管理端沿用派单蓝图的错误响应，申请人端仍可单独捕获。"""
 
 
 def _error(code: str, message: str, status: int = 400) -> AdmissionServiceError:
@@ -373,18 +373,18 @@ def activate_from_first_delivery(
 ) -> dict[str, Any]:
     """首单交付验收 → 同事务落 seat_fee 台账行 + 席位激活 + 转正。
 
-    - 只接受 ``provisional``；
+    - 只接受 ``provisional``，同项目真实交付包须归本人，实收验收及书面选定同正常扣费；
     - ``project_id`` 必须是 ``status='completed'`` 的已验收项目（首单语义：
       交付完成并验收，不是接单）；
     - 台账行 + 席位激活在同一事务（H-03 互校语义：先记账后激活）；
     - ``activate_seat`` 的幂等闸照走（重复调用 409）。
     """
-    from fde_api.commercial.service import activate_seat
+    from fde_api.commercial.billing_service import CommercialServiceError, charge_first_order_seat_fee
     from fde_api.workbench.models import Project
 
     _require_admin(actor)
     _confirm_password(session, actor, confirm_password)
-    row = session.get(DelivererAdmission, admission_id)
+    row = session.get(DelivererAdmission, admission_id, with_for_update=True, populate_existing=True)
     if row is None:
         raise _error("admission_not_found", "入池申请单不存在。", 404)
     if row.status != "provisional":
@@ -393,7 +393,9 @@ def activate_from_first_delivery(
             f"申请单状态为 {row.status}，只有 provisional 可凭首单转正。",
             409,
         )
-    project = session.get(Project, project_id)
+    if not isinstance(project_id, str) or not project_id.strip():
+        raise _error("invalid_request", "首单项目标识必填。")
+    project = session.get(Project, project_id, with_for_update=True, populate_existing=True)
     if project is None:
         raise _error("project_not_found", "首单项目不存在。", 404)
     if project.status != "completed":
@@ -405,45 +407,48 @@ def activate_from_first_delivery(
     if row.first_delivery_project_id is not None:
         raise _error("admission_already_activated", "该申请单已绑定首单并转正。", 409)
 
+    # 轮次随方案重发递增，不代表项目内所有方案的时间顺序。
+    # 优先取已接单且归本人的包。无匹配时交由同一计费入口区分未接单和归属不符。
+    accepted = (DeliveryPackage.dispatch_status == "accepted") & DeliveryPackage.accepted_at.is_not(None)
+    owned = (DeliveryPackage.seat_delivery == row.user_id) & (
+        DeliveryPackage.accepted_user_id.is_(None) | (DeliveryPackage.accepted_user_id == row.user_id)
+    )
+    package_id = session.scalar(
+        select(DeliveryPackage.id)
+        .where(DeliveryPackage.project_id == project.id, DeliveryPackage.data_origin == "real")
+        .order_by(
+            accepted.desc(), owned.desc().nulls_last(),
+            DeliveryPackage.accepted_at, DeliveryPackage.id,
+        )
+        .limit(1)
+        .with_for_update()
+    )
+    if package_id is None:
+        raise _error(
+            "delivery_package_required",
+            "首单缺少真实交付包，请人工核验履约记录，暂不能转正。",
+            409,
+        )
+
     target = _require_user(session, row.user_id)
     now = datetime.now(timezone.utc)
 
-    # ① 台账行（seat_fee；先记账——金额＝任务书 §7 明文的 3980，与
-    #    charge_first_order_seat_fee 同一口径单点 FIRST_ORDER_SEAT_FEE）
-    from decimal import Decimal
-
-    from fde_api.commercial.billing_service import insert_revenue_entry
-    from fde_api.commercial.models import FIRST_ORDER_SEAT_FEE
-
-    ledger = insert_revenue_entry(
-        session,
-        actor=actor,
-        subject_type="seat_fee",
-        line_item="software_subscription",
-        amount=Decimal(FIRST_ORDER_SEAT_FEE),
-        subject_user_id=row.user_id,
-        package_code="first_delivery",
-        seat_source="first_delivery",
-        basis={
-            "reason": "provisional_first_delivery_activated",
-            "admission_id": row.id,
-            "project_id": project_id,
-        },
-    )
-
-    # ② 席位激活（复用商业域原语：H-03 台账互校闸 + 幂等闸 + 档案同步照走；
-    #    密码确认透传——连续成功确认不计限流）
+    # U1-B：人工核验不能替代派单记录。仅复用正常首单扣费入口，不另开记账路径。
     expires_at = now + timedelta(days=PROVISIONAL_SEAT_DAYS)
-    activate_seat(
-        session,
-        actor=actor,
-        user_id=row.user_id,
-        seat_source="first_delivery",
-        expires_at=expires_at.isoformat(),
-        confirm_password=confirm_password,
-    )
+    try:
+        charge = charge_first_order_seat_fee(
+            session,
+            actor=actor,
+            user_id=target.id,
+            package_id=package_id,
+            confirm_password=confirm_password,
+            admission_id=row.id,
+            seat_expires_at=expires_at,
+        )
+    except CommercialServiceError as error:
+        raise _error(error.code, error.message, error.status) from error
 
-    # ③ 申请单转正
+    # 记账与席位激活均成功后，才可绑定首单并转正。
     row.status = "activated"
     row.first_delivery_project_id = project_id
     row.activated_at = now
@@ -458,7 +463,7 @@ def activate_from_first_delivery(
             "admission_id": row.id,
             "first_delivery_project_id": project_id,
             "seat_expires_at": expires_at.isoformat(),
-            "ledger_id": ledger.id,
+            "ledger_id": charge["entry"],
         },
     )
     session.flush()

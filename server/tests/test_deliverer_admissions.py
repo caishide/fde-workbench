@@ -13,7 +13,9 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from conftest import INITIAL_PASSWORD
+from conftest import INITIAL_PASSWORD, seed_seat_fee_ledger_row
+from test_commercial_revenue_ledger import _delivery_chain
+from test_research_subjects_api import admin_client, authorized_client_factory  # noqa: F401
 
 # ── 迁移三层登记①：head 前移 ──────────────────────────────────────────────
 
@@ -313,6 +315,194 @@ def _completed_project(db_session, leader):
     return project
 
 
+def _provisional(db_session, admin, user):
+    from fde_api.dispatch.admission_service import review_admission, submit_admission
+
+    admission_id = submit_admission(db_session, actor=user, statement="首单")["admission"]["id"]
+    review_admission(
+        db_session, actor=admin, admission_id=admission_id,
+        decision="approve", confirm_password=INITIAL_PASSWORD,
+    )
+    db_session.commit()
+    return admission_id
+
+
+def test_activation_without_package_cannot_be_overridden(db_session, admin_client):
+    from fde_api.commercial.models import CommercialEntitlement, CommercialRevenueLedger
+    from fde_api.dispatch.models import DelivererAdmission
+
+    user = _make_user(db_session)
+    admission_id = _provisional(db_session, admin_client.user, user)
+    # 另一项目的本人交付包及完整实收不能替无包项目背书。
+    _delivery_chain(db_session, user)
+    _elect_first_fee(db_session, user)
+    project = _completed_project(db_session, user)
+    project.business_line = "FDE"
+    db_session.commit()
+    response = admin_client.post(
+        f"/api/v1/admin/dispatch/admissions/{admission_id}/activate",
+        json={"project_id": project.id, "confirm_password": INITIAL_PASSWORD,
+              "manual_override": True, "decision_note": "已人工核验"},
+    )
+    assert response.status_code == 409
+    assert response.json["error"]["code"] == "delivery_package_required"
+    db_session.expire_all()
+    assert db_session.get(DelivererAdmission, admission_id).status == "provisional"
+    assert db_session.get(CommercialEntitlement, user.id).seat_status == "none"
+    assert db_session.scalar(select(CommercialRevenueLedger.id)) is None
+
+
+def _elect_first_fee(db_session, user, method="one_time"):
+    from fde_api.commercial.billing_service import elect_deduction_method
+
+    return elect_deduction_method(
+        db_session, actor=user, method=method,
+        source_uri="fdeops://test/election", content_hash="b" * 64,
+    )["election"]["id"]
+
+
+@pytest.mark.parametrize(
+    ("case", "status", "code"),
+    [
+        ("wrong_owner", 403, "deliverer_not_matched"),
+        ("other_project", 409, "delivery_package_required"),
+        ("conflicting_owner", 403, "deliverer_not_matched"),
+        ("not_accepted", 409, "acceptance_not_passed"),
+        ("no_acceptance_time", 409, "acceptance_not_passed"),
+        ("drill", 409, "delivery_package_required"),
+        ("unpaid", 409, "payment_not_settled"),
+        ("zero", 409, "payment_not_settled"),
+        ("undated", 409, "payment_not_settled"),
+        ("unverified", 409, "payment_not_settled"),
+        ("unelected", 409, "deduction_method_not_selected"),
+        ("proxy", 409, "deduction_method_not_selected"),
+        ("installment", 409, "deduction_method_not_implemented"),
+        ("included", 409, "seat_fee_already_included"),
+        ("charged", 409, "seat_fee_already_charged"),
+    ],
+)
+def test_activation_refuses_before_writing(db_session, case, status, code):
+    from fde_api.commercial.models import CommercialEntitlement, CommercialRevenueLedger
+    from fde_api.dispatch.admission_service import AdmissionServiceError, activate_from_first_delivery
+    from fde_api.dispatch.models import DelivererAdmission
+
+    admin, user = _admin(db_session), _make_user(db_session)
+    admission_id = _provisional(db_session, admin, user)
+    project, package, payment, _ = _delivery_chain(db_session, user, received=case != "unpaid")
+    project.status = "completed"
+    if case == "wrong_owner":
+        package.seat_delivery = admin.id
+    elif case == "other_project":
+        project = _completed_project(db_session, user)
+    elif case == "conflicting_owner":
+        package.accepted_user_id = admin.id
+    elif case == "not_accepted":
+        package.dispatch_status = "assigned"
+    elif case == "no_acceptance_time":
+        package.accepted_at = None
+    elif case == "drill":
+        package.data_origin = "drill"
+    elif case == "zero":
+        payment.received_amount = 0
+    elif case == "undated":
+        payment.received_at = None
+    elif case == "unverified":
+        payment.acceptance_passed_at = None
+    elif case == "included":
+        seed_seat_fee_ledger_row(db_session, user.id)
+    elif case == "charged":
+        seed_seat_fee_ledger_row(db_session, user.id, package_code="first_delivery")
+    if case != "unelected":
+        method = "annual_installment" if case == "installment" else "one_time"
+        election_id = _elect_first_fee(db_session, user, method)
+        if case == "proxy":
+            from fde_api.commercial.models import CommercialDeductionElection
+
+            db_session.get(CommercialDeductionElection, election_id).elected_by_user_id = admin.id
+    db_session.commit()
+    before = db_session.scalars(select(CommercialRevenueLedger.id)).all()
+    with pytest.raises(AdmissionServiceError) as exc:
+        activate_from_first_delivery(
+            db_session, actor=admin, admission_id=admission_id,
+            project_id=project.id, confirm_password=INITIAL_PASSWORD,
+        )
+    assert (exc.value.status, exc.value.code) == (status, code)
+    # 回滚前查，避免用事务回滚掩盖先记账后拒绝。
+    db_session.flush()
+    row = db_session.get(DelivererAdmission, admission_id)
+    assert row.status == "provisional"
+    assert row.first_delivery_project_id is None and row.activated_at is None
+    assert db_session.get(CommercialEntitlement, user.id).seat_status == "none"
+    assert db_session.scalars(select(CommercialRevenueLedger.id)).all() == before
+
+
+def test_activation_cannot_split_fee_from_admission(db_session, admin_client):
+    """直接调普通扣费接口会留下已收费却永远无法转正的申请。"""
+    from fde_api.commercial.models import CommercialRevenueLedger
+
+    user = _make_user(db_session)
+    admission_id = _provisional(db_session, admin_client.user, user)
+    project, package, _, _ = _delivery_chain(db_session, user)
+    _elect_first_fee(db_session, user)
+    project.status = "completed"
+    db_session.commit()
+    response = admin_client.post(
+        "/api/v1/admin/commercial/first-order-fee",
+        json={"user_id": user.id, "package_id": package.id,
+              "admission_id": admission_id, "confirm_password": INITIAL_PASSWORD},
+    )
+    assert response.status_code == 409
+    assert response.json["error"]["code"] == "admission_activation_required"
+    assert db_session.scalar(select(CommercialRevenueLedger.id)) is None
+
+    package.seat_delivery = admin_client.user.id
+    db_session.commit()
+    response = admin_client.post(
+        f"/api/v1/admin/dispatch/admissions/{admission_id}/activate",
+        json={"project_id": project.id, "confirm_password": INITIAL_PASSWORD},
+    )
+    assert response.status_code == 403
+    assert response.json["error"]["code"] == "deliverer_not_matched"
+    assert db_session.scalar(select(CommercialRevenueLedger.id)) is None
+
+
+def test_activation_rolls_back_after_seat_write(db_session, admin_client, monkeypatch):
+    from fde_api.commercial import billing_service
+    from fde_api.commercial.models import CommercialEntitlement, CommercialRevenueLedger
+    from fde_api.dispatch.models import DelivererAdmission
+    from fde_api.workbench.models import OperationEvent
+
+    user = _make_user(db_session)
+    admission_id = _provisional(db_session, admin_client.user, user)
+    project, _, _, _ = _delivery_chain(db_session, user)
+    project.status = "completed"
+    _elect_first_fee(db_session, user)
+    db_session.commit()
+    activate = billing_service.activate_seat
+
+    def fail_after_activation(session, **kwargs):
+        activate(session, **kwargs)
+        session.flush()
+        assert session.scalar(select(CommercialRevenueLedger.id)) is not None
+        assert session.get(CommercialEntitlement, user.id).seat_status == "active"
+        raise billing_service.CommercialServiceError("activation_failed", "模拟故障", 409)
+
+    monkeypatch.setattr(billing_service, "activate_seat", fail_after_activation)
+    response = admin_client.post(
+        f"/api/v1/admin/dispatch/admissions/{admission_id}/activate",
+        json={"project_id": project.id, "confirm_password": INITIAL_PASSWORD},
+    )
+    assert response.status_code == 409
+    assert response.json["error"]["code"] == "activation_failed"
+    db_session.expire_all()
+    assert db_session.get(DelivererAdmission, admission_id).status == "provisional"
+    assert db_session.get(CommercialEntitlement, user.id).seat_status == "none"
+    assert db_session.scalar(select(CommercialRevenueLedger.id)) is None
+    assert db_session.scalar(select(OperationEvent.id).where(
+        OperationEvent.event_type == "commercial_seat_activated"
+    )) is None
+
+
 def test_activate_requires_provisional_and_completed_project(db_session):
     from datetime import date
 
@@ -374,6 +564,23 @@ def test_activate_requires_provisional_and_completed_project(db_session):
         )
     assert exc.value.code == "project_not_completed"
 
+    project, package, payment, settlement = _delivery_chain(db_session, user)
+    # 方案重发后已撤回，轮次更高也不能遮住另一方案的本人有效包。
+    from fde_api.dispatch.models import DeliveryPackage
+    from fde_api.solutions.models import ProjectSolution
+
+    withdrawn = ProjectSolution(
+        project_id=project.id, name="已撤回方案", schedule="", owner_user_id=admin.id
+    )
+    db_session.add(withdrawn)
+    db_session.flush()
+    db_session.add(DeliveryPackage(
+        id=withdrawn.id, solution_id=withdrawn.id, project_id=project.id,
+        dispatch_round=2, package_code=f"OLD-{uuid4().hex[:8]}", dispatch_status="withdrawn",
+    ))
+    project.status = "completed"
+    election_id = _elect_first_fee(db_session, user)
+    db_session.commit()
     data = activate_from_first_delivery(
         db_session,
         actor=admin,
@@ -390,7 +597,7 @@ def test_activate_requires_provisional_and_completed_project(db_session):
     assert ent.seat_status == "active"
     assert ent.seat_source == "first_delivery"
     # 台账行在位（H-03 互校链路成立）
-    from fde_api.commercial.models import CommercialRevenueLedger
+    from fde_api.commercial.models import FIRST_ORDER_SEAT_FEE, CommercialRevenueLedger
 
     ledger = db_session.scalars(
         select(CommercialRevenueLedger).where(
@@ -399,6 +606,24 @@ def test_activate_requires_provisional_and_completed_project(db_session):
         )
     ).all()
     assert len(ledger) >= 1
+    assert len(ledger) == 1
+    assert ledger[0].payment_id == payment.id
+    assert ledger[0].delivery_package_id == package.id
+    assert ledger[0].delivery_settlement_id == settlement.id
+    assert ledger[0].amount == FIRST_ORDER_SEAT_FEE
+    assert ledger[0].line_item == "software_subscription"
+    assert ledger[0].basis["reason"] == "provisional_first_delivery_activated"
+    assert ledger[0].basis["admission_id"] == row.id
+    assert ledger[0].basis["deduction_election_id"] == election_id
+    assert ledger[0].basis["deduction_method"] == "one_time"
+    assert data["admission"]["first_delivery_project_id"] == project.id
+    with pytest.raises(AdmissionServiceError) as repeated:
+        activate_from_first_delivery(
+            db_session, actor=admin, admission_id=row.id,
+            project_id=project.id, confirm_password=INITIAL_PASSWORD,
+        )
+    assert repeated.value.code == "admission_not_provisional"
+    assert db_session.scalars(select(CommercialRevenueLedger.id)).all() == [ledger[0].id]
 
 
 # ── 自撤 ──────────────────────────────────────────────────────────────────
