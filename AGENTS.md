@@ -4,7 +4,9 @@
 
 ## 红线（违反即事故）
 
-- **分账空缺（goal-launch L2，2026-12-27，R2＝A）**　四个原因码及适用席位以 `dispatch/settlements.py::VACANCY_SEATS_BY_REASON` 和五席位规则 §5 为准。市县席确无服务商用 `no_county_partner`，有服务商自拉自交、未履行本级组织服务用 `self_sourced_self_delivered`（DIFF-09 场景 B 见追加勘误）。管理入口本期省级席固定 `no_province_partner`。只有按归属推导的拉单席 `no_sourcer` 可豁免人工确认。L2 已授权，L3、L4 仍待单独授权。
+- **分账空缺（goal-launch L2，2026-12-27，R2＝A）**　四个原因码及适用席位以 `dispatch/settlements.py::VACANCY_SEATS_BY_REASON` 和五席位规则 §5 为准。市县席确无服务商用 `no_county_partner`，有服务商自拉自交、未履行本级组织服务用 `self_sourced_self_delivered`（DIFF-09 场景 B 见追加勘误）。管理入口本期省级席固定 `no_province_partner`。只有按归属推导的拉单席 `no_sourcer` 可豁免人工确认。L2、L3、L4 已完成；L5 质量收尾（2026-12-28）见进度台账与 L5 记录。
+
+- **首单席位费回收边界（goal-launch L5，2026-12-28，U6）**　首单席位费 ¥3,980 只经 `commercial/billing_service.py::charge_first_order_seat_fee` 落 `seat_fee` 收入科目行并激活年度席位（真实交付包、包态 accepted、同项目实收且验收通过的收款、本人交付席位、本人书面选定、无套餐覆盖或重复收费等闸门；交付包／收款必挂关联，结算关联可空）。`dispatch/settlements.py` 的 `mark_payable`／`mark_paid` 与结算序列化不扣减该费用，仓内未见从交付者应得款项净额抵扣或独立收款的代码路径；向交付者收取席位费前须按 BLOCKED U6 由 OWNER＋财务确认回收路径，不得把「记账＋激活」表述为「已从应付款扣除」。L5 勘误：DIFF-09 三场景金额由 `scripts/verify/verify_diff09_signed_trial.py` 独立复算（48 个签认金额格一致，负向测试 6 例固化）；L3 原临时脚本含恒真占位，原「38/38 PASS」作废。
 
 - **个人年度席位防重（goal-launch L1 专项，2026-12-27）**　手工含席套餐及具名个人软件订阅与两条首单路径共用 `commercial/service.py::lock_entitlement`。先按交付包、收款、本人权益的顺序取锁，锁内查有效权益及近 365 天未作废的个人席位账。不同收款也不能重复收。到期且账期已过可手工续费，首单不能重扣。有效套餐冲正须匹配本次激活的本人、来源和已作废原账，沿用原入账时间，不得借冲正续期。
 
