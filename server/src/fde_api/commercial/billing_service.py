@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from fde_api.auth.models import ROLE_ADMIN, User
 from fde_api.auth.confirm_throttle import confirm_attempts_blocked, record_confirm_failure
 from fde_api.auth.passwords import verify_password
-from fde_api.commercial.ledger_service import insert_revenue_entry
+from fde_api.commercial.ledger_service import insert_revenue_entry, require_unbilled_seat_year
 from fde_api.commercial.org_read_scope import (
     VIS_SAME_ORG,
     VIS_SELF,
@@ -348,6 +348,7 @@ def charge_first_order_seat_fee(
     )
     if charged is not None:
         raise _error("seat_fee_already_charged", "该交付者已扣过首单席位费，不重复收取。", 409)
+    require_unbilled_seat_year(session, user.id, datetime.now(timezone.utc))
 
     # 预备期只能在申请单转正事务内扣费，避免单独激活席位后无法转正。
     from fde_api.dispatch.admission_service import is_provisional_deliverer
