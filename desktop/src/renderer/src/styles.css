@@ -876,6 +876,11 @@ progress::-webkit-progress-bar { background-color: var(--surface-2); border: non
 progress::-webkit-progress-value { background: var(--brand-gradient); border: none; border-radius: var(--radius-pill); }
 
 /* 项目工作台共用一份项目内容，按工作区实际宽度切换排列。 */
+@media (min-width: 761px) {
+  /* 给固定的聊天入口留出独立边距，避免滚动时挡住最后一列的项目链接。 */
+  .workspace:has(> #projects) { padding-right: 56px; }
+  .workspace:has(> #projects) ~ .ai-server-launcher { right: 6px; width: 44px; height: 44px; }
+}
 #projects { gap: var(--space-5); grid-template-columns: minmax(0, 1fr); }
 .page-header.projects-header { flex-direction: row; align-items: center; flex-wrap: wrap; }
 .projects-header h1 { margin: 0; }
