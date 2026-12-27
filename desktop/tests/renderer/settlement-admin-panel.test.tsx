@@ -18,7 +18,9 @@ const ROW = {
   id: "settlement-1", package_code: "PKG-CODE", settlement_key: "G4", status: "draft",
   base_amount: "10000.00", allocation_snapshot: "a".repeat(64) as string | null,
   version_no: null as number | null, requires_versioned_allocation: true,
-  delivery_user_id: "delivery-id", paid_at: null as string | null, allocations: [],
+  delivery_user_id: "delivery-id", paid_at: null as string | null, allocations: [] as {
+    seat_key: string; amount: string; reason_code: string; status: string; payee_user_id: string | null
+  }[],
   input_invoice_required: false, input_invoice_recorded: false,
 }
 
@@ -106,6 +108,36 @@ it("uses the selected package and settlement, requiring fresh consent for the fi
   })
   expect(await screen.findByText(/待计提 · v100/)).toBeVisible()
   expect(screen.queryByLabelText("当前账号密码")).not.toBeInTheDocument()
+})
+
+it.each([
+  ["no_county_partner", "无市县服务商"],
+  ["self_sourced_self_delivered", "自拉自交，未履行本级组织服务"],
+])("distinguishes county vacancy %s and restores the saved selection", async (reason, label) => {
+  settlement = { ...ROW }
+  const user = userEvent.setup()
+  render(<CommercialBoard projectId={PROJECT} canManage />)
+  await user.click(await screen.findByRole("button", { name: "五席分配" }))
+  await user.type(screen.getByLabelText("市县收款人账号 ID"), "previous-payee")
+  const select = screen.getByRole("combobox", { name: /市县席安排/ })
+  await user.selectOptions(select, screen.getByRole("option", { name: label }))
+  expect(select).toHaveValue(reason)
+  expect(screen.queryByLabelText("市县收款人账号 ID")).not.toBeInTheDocument()
+  expect(screen.getByRole("button", { name: "确认保存五席分配" })).toBeDisabled()
+  await user.type(screen.getByLabelText("当前账号密码"), "test-password")
+  const allocations = [{ seat_key: "county", amount: "0.00", reason_code: reason, status: "vacant", payee_user_id: null }]
+  settlement = { ...ROW, allocations }
+  await user.click(screen.getByRole("button", { name: "确认保存五席分配" }))
+  expect(auth.apiRequest).toHaveBeenCalledWith(`${ADMIN_PATH}/${ROW.id}/allocate`, {
+    method: "POST", body: {
+      expected_allocation_snapshot: ROW.allocation_snapshot, confirm_password: "test-password",
+      seat_payees: {}, vacant_reasons: { county: reason, province: "no_province_partner" },
+    },
+  })
+  await user.click(await screen.findByText("五席明细"))
+  expect(screen.getByText(`市县 · ¥0.00 · ${label}`)).toBeVisible()
+  await user.click(screen.getByRole("button", { name: "五席分配" }))
+  expect(screen.getByRole("combobox", { name: /市县席安排/ })).toHaveValue(reason)
 })
 
 it("reloads the changed amount after a conflict and requires a new allocation confirmation", async () => {

@@ -215,6 +215,29 @@ def test_scenario_2_no_province_partner(db_session):
     _assert_mirror_sum(settlement, T120000)
 
 
+def test_missing_county_partner_absorbs_only_county_and_records_reason(db_session):
+    context = _context(db_session)
+    _, package, settlement, _, _ = context
+    _allocate(db_session, context, vacant={"county": "no_county_partner"})
+    rows = _rows(db_session, settlement.id)
+    county = rows["county"]
+    assert (county.status, county.payee_user_id, county.amount, county.shares_in_pool) == (
+        "vacant", None, Decimal("0"), 10,
+    )
+    assert county.reason_code == "no_county_partner"
+    assert rows["province"].amount == Decimal("8400.00")
+    assert rows["platform"].amount == Decimal("44400.00")
+    assert sum(row.amount for row in rows.values()) == T120000
+    _assert_mirror_sum(settlement, T120000)
+    event, = db_session.scalars(select(OperationEvent).where(
+        OperationEvent.target_id == package.id, OperationEvent.event_type == "allocation_absorbed",
+    ))
+    assert event.changes["seat_key"] == "county"
+    assert event.changes["reason_code"] == "no_county_partner"
+    assert event.changes["absorbed_amount"] == 8400.0
+    assert INITIAL_PASSWORD not in str(event.changes)
+
+
 def test_scenario_3_county_self_sourced_self_delivered(db_session):
     admin, package, settlement, payment, payees = _context(db_session)
     _allocate(db_session, (admin, package, settlement, payment, payees),
@@ -273,6 +296,8 @@ def test_sum_invariant_holds_across_all_vacancy_combos(db_session):
         None,
         {"province": "no_province_partner"},
         {"county": "self_sourced_self_delivered"},
+        {"county": "no_county_partner"},
+        {"county": "no_county_partner", "province": "no_province_partner"},
         {"province": "self_sourced_self_delivered"},
         {"county": "self_sourced_self_delivered", "province": "no_province_partner"},
         {"lead": "no_sourcer"},
@@ -366,6 +391,19 @@ def test_invalid_pool_shares_rejected(db_session):
             ),
         )
     assert excinfo.value.code == "invalid_five_seat_snapshot"
+
+
+@pytest.mark.parametrize(("seat", "reason"), [
+    ("province", "no_county_partner"), ("lead", "no_county_partner"),
+    ("delivery", "no_county_partner"), ("county", "no_district_partner"),
+    ("county", "no_province_partner"), ("county", "no_sourcer"),
+])
+def test_mismatched_vacancy_reason_rejected_before_writing(db_session, seat, reason):
+    context = _context(db_session)
+    with pytest.raises(DispatchServiceError) as error:
+        _allocate(db_session, context, vacant={seat: reason})
+    assert (error.value.status, error.value.code) == (422, "invalid_vacancy_reason")
+    assert not _rows(db_session, context[2].id)
 
 
 def test_invalid_reason_code_rejected(db_session):
@@ -745,6 +783,19 @@ def test_allocation_table_roundtrip(alembic_config, engine):
 # ---------------------------------------------------------------------------
 # F 线 T4：空缺人工确认双闸 ＋ 自拉自交「验收人恒为平台」结构性排除
 # ---------------------------------------------------------------------------
+
+
+def test_missing_county_cannot_use_derived_lead_exemption(db_session):
+    admin, package, settlement, payment, payees = _context(db_session)
+    with pytest.raises(DispatchServiceError) as error:
+        allocate_five_seats(
+            db_session, payment, package, actor=admin, rule_snapshot=FULL_FIVE_SNAPSHOT,
+            seat_payees=_payees(None, payees["delivery"], None, payees["province"]),
+            vacant_reasons={"lead": "no_sourcer", "county": "no_county_partner"},
+            derived_vacant_seats=frozenset({"lead", "county"}),
+        )
+    assert (error.value.status, error.value.code) == (400, "invalid_request")
+    assert not _rows(db_session, settlement.id)
 
 
 def test_vacancy_requires_admin_and_password(db_session):

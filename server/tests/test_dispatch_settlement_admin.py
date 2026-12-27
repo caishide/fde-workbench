@@ -228,6 +228,41 @@ def test_rejects_wrong_project_and_mismatched_receipt(db_session, settlement_cas
     assert _current_row(admin, path)["allocations"] == []
 
 
+def test_missing_county_and_province_are_independent_audited_vacancies(db_session, settlement_case):
+    admin, lead, path, package, payee = settlement_case
+    row = _current_row(admin, path)
+    url = f"{path}/{row['id']}/allocate"
+    payload = {
+        "confirm_password": INITIAL_PASSWORD,
+        "expected_allocation_snapshot": row["allocation_snapshot"],
+        "vacant_reasons": {"county": "no_county_partner", "province": "no_province_partner"},
+    }
+    assert lead.post(url, json=payload).status_code == 403
+    assert admin.post(url, json={**payload, "confirm_password": ""}).status_code == 400
+    assert admin.post(url, json={**payload, "seat_payees": {"county": payee.id}}).status_code == 422
+    for seat, reason in (
+        ("province", "no_county_partner"), ("province", "self_sourced_self_delivered"),
+        ("county", "no_province_partner"), ("county", "no_district_partner"), ("county", []),
+    ):
+        invalid = {**payload["vacant_reasons"], seat: reason}
+        response = admin.post(url, json={**payload, "vacant_reasons": invalid})
+        assert (response.status_code, response.json["error"]["code"]) == (422, "invalid_vacancy_reason")
+    assert _current_row(admin, path)["allocations"] == []
+    result = admin.post(url, json=payload)
+    assert result.status_code == 200, result.json
+    details = _current_row(admin, path)["allocations"]
+    assert {item["seat_key"]: (item["amount"], item["reason_code"]) for item in details} == {
+        "platform": ("6500.00", None), "lead": ("0.00", "no_sourcer"), "delivery": ("3500.00", None),
+        "county": ("0.00", "no_county_partner"), "province": ("0.00", "no_province_partner"),
+    }
+    event, = db_session.scalars(select(OperationEvent).where(
+        OperationEvent.target_id == package.id, OperationEvent.event_type == "five_seat_allocations_recorded",
+    ))
+    assert event.changes["vacant"] == {**payload["vacant_reasons"], "lead": "no_sourcer"}
+    assert event.changes["absorbed_amounts"] == {"county": 700.0, "province": 700.0, "lead": 2100.0}
+    assert INITIAL_PASSWORD not in str(event.changes)
+
+
 def test_regional_seats_honor_city_service_and_province_rollout(settlement_case):
     admin, lead, path, _, payee = settlement_case
     row = _current_row(admin, path)

@@ -24,6 +24,7 @@ from fde_api.dispatch.models import (
 )
 from fde_api.dispatch.settlements import (
     FIVE_SEAT_KEYS,
+    VACANCY_SEATS_BY_REASON,
     _five_seat_shares,
     accrue_settlements_for_project,
     allocate_five_seats_with_lead_attribution,
@@ -38,7 +39,6 @@ from fde_api.workbench.models import Contract, Payment, Project, Quote
 
 SettlementAction = Literal["allocate", "payable", "paid", "input-invoice"]
 _REGIONAL_SEATS = {"county", "province"}
-_VACANCIES = {"county": "self_sourced_self_delivered", "province": "no_province_partner"}
 
 
 def require_platform_settlement_admin(actor: User | None) -> User:
@@ -227,7 +227,11 @@ def _allocate(
     if "province" in payees:
         raise DispatchServiceError("regional_agent_not_enabled", "本期省级席位须登记为无省级服务商。", 409)
     for seat, reason in vacant.items():
-        if reason != _VACANCIES[seat]:
+        if (
+            not isinstance(reason, str)
+            or seat not in VACANCY_SEATS_BY_REASON.get(reason, ())
+            or (seat == "province" and reason != "no_province_partner")
+        ):
             raise DispatchServiceError("invalid_vacancy_reason", "该席位不适用所选空缺原因。", 422)
     if "county" in payees:
         from fde_api.commercial.models import RegionalPartner

@@ -6,7 +6,7 @@
 - 归属是**本域事实**：同企业多行取已确认行（确认即不可改写）；企业自行注册
   不转移归属（ADR-009 §7-3 反例用例在本域测试文件，此处复用同一字段不重造）。
 - 拉单资格＝席位费已缴闸（两条路径：席位 active／科目层 seat_fee 有效行），
-  **资格不限角色**；lead 由解析器独占裁定，调用方传 lead 键一律 400。
+  **资格不限角色**。lead 由解析器独占裁定，指定收款人或空缺返回 400，错席或未知码返回 422。
 - 比例快照取 T2 初始基线（active v100），分配行记版本溯源。
 """
 from __future__ import annotations
@@ -195,7 +195,7 @@ def test_confirmed_row_wins_over_later_unconfirmed_row(db_session):
 
 
 def test_caller_cannot_specify_lead_seat(db_session):
-    """lead 由归属事实独占裁定：调用方传 lead 键一律 400。"""
+    """lead 由归属事实独占裁定，调用方指定拉单收款人返回 400。"""
     admin, package, settlement, payment, payees = _context(db_session)
     with pytest.raises(DispatchServiceError) as excinfo:
         allocate_five_seats_with_lead_attribution(
@@ -208,6 +208,20 @@ def test_caller_cannot_specify_lead_seat(db_session):
         )
     assert excinfo.value.code == "invalid_request"
     assert excinfo.value.status == 400
+
+
+@pytest.mark.parametrize(("reason", "status"), [
+    ("no_county_partner", 422), ("no_district_partner", 422), ("no_sourcer", 400),
+])
+def test_lead_reason_must_come_from_attribution(db_session, reason, status):
+    admin, package, _, payment, payees = _context(db_session)
+    with pytest.raises(DispatchServiceError) as error:
+        allocate_five_seats_with_lead_attribution(
+            db_session, payment, package, actor=admin,
+            seat_payees=_payees(None, payees["delivery"], payees["county"], payees["province"]),
+            vacant_reasons={"lead": reason},
+        )
+    assert error.value.status == status
 
 
 def test_allocation_records_active_version_provenance(db_session):
