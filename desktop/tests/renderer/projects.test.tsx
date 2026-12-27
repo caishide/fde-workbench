@@ -72,6 +72,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  localStorage.removeItem("fde.projects.view")
   vi.restoreAllMocks()
   location.hash = ""
 })
@@ -109,6 +110,73 @@ function projectListApi(
 }
 
 describe("项目列表", () => {
+  it("切换视图不重复请求，重新进入保留视图且详情链接不变", async () => {
+    const request = projectListApi()
+    renderProjects(request)
+    const user = userEvent.setup()
+    const entry = await screen.findByRole("link", { name: "进入项目：星河 PoV" })
+    const calls = request.mock.calls.length
+    expect(screen.getByRole("button", { name: "列表", pressed: true })).toBeVisible()
+    await user.click(screen.getByRole("button", { name: "卡片" }))
+    expect(request).toHaveBeenCalledTimes(calls)
+    expect(entry).toHaveAttribute("href", "#projects/project-xinghe")
+    cleanup()
+    renderProjects(request)
+    expect(await screen.findByRole("button", { name: "卡片", pressed: true })).toBeVisible()
+    expect(await screen.findByRole("link", { name: "进入项目：星河 PoV" })).toHaveAttribute("href", "#projects/project-xinghe")
+  })
+
+  it("全量选项仍在加载时可回车搜索，无结果后直接清除草稿和已应用条件", async () => {
+    const facets = deferred<BridgeResult<ApiResponse<PageDto<ProjectDto>>>>()
+    const request = vi.fn((path: string) => {
+      if (path.endsWith("page_size=100")) return facets.promise
+      return Promise.resolve(projectPage(path.includes("search=") ? [] : [project]))
+    })
+    renderProjects(request)
+    const user = userEvent.setup()
+    await screen.findByRole("article")
+    expect(screen.getByLabelText("项目负责人")).toBeDisabled()
+    await user.selectOptions(screen.getByLabelText("项目状态"), "active")
+    const input = screen.getByLabelText("搜索项目或企业")
+    await user.type(input, "无结果{Enter}")
+    await user.type(input, "草稿")
+    expect(await screen.findByText(/已筛选.*无结果.*进行中/)).toBeVisible()
+    await user.click(screen.getByRole("button", { name: "清除筛选并查看全部" }))
+    expect(await screen.findByRole("article")).toBeVisible()
+    expect(input).toHaveValue("")
+    expect(screen.getByLabelText("项目状态")).toHaveValue("")
+    expect(screen.getByRole("button", { name: "重置" })).toBeDisabled()
+    expect(request).toHaveBeenLastCalledWith("/api/v1/projects?page=1&page_size=20", expect.anything())
+    facets.resolve(projectPage([project], 1, 100))
+    await waitFor(() => expect(screen.getByLabelText("项目负责人")).toBeEnabled())
+  })
+
+  it("列表和筛选项失败时独立重试，列表重试保留上次查询条件", async () => {
+    let listFailed = true
+    let facetsFailed = true
+    const request = vi.fn(async (path: string) => {
+      if (path.endsWith("page_size=100")) {
+        if (facetsFailed) throw new Error("offline")
+        return projectPage([project], 1, 100)
+      }
+      if (listFailed) throw new Error("offline")
+      return projectPage([project])
+    })
+    const user = userEvent.setup()
+    renderProjects(request)
+    await user.selectOptions(await screen.findByLabelText("项目状态"), "active")
+    await user.click(screen.getByRole("button", { name: "筛选" }))
+    listFailed = false
+    await user.click(await screen.findByRole("button", { name: "重试加载项目" }))
+    expect(await screen.findByRole("article")).toBeVisible()
+    expect(request).toHaveBeenLastCalledWith("/api/v1/projects?status=active&page=1&page_size=20", expect.anything())
+    facetsFailed = false
+    await user.click(screen.getByRole("button", { name: "重试筛选项" }))
+    expect(await screen.findByRole("option", { name: "通用" })).toBeVisible()
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(screen.getByLabelText("项目状态")).toHaveValue("active")
+  })
+
   it("按项目或企业、状态、负责人、行业和模块使用稳定顺序的查询参数筛选", async () => {
     const apiRequest = projectListApi()
     renderProjects(apiRequest)
@@ -191,6 +259,9 @@ describe("项目列表", () => {
       expect.objectContaining({ method: "GET" }),
     ))
     expect(screen.getByText("第 2 / 2 页")).toBeVisible()
+    expect(screen.getByRole("heading", { name: "项目列表" })).toHaveFocus()
+    await user.click(screen.getByRole("button", { name: "重置" }))
+    await waitFor(() => expect(apiRequest).toHaveBeenLastCalledWith("/api/v1/projects?page=1&page_size=20", expect.anything()))
   })
 
   it("从独立全量分页来源加载 facets，首页可直接选择仅存在第二页的值", async () => {

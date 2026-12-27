@@ -46,6 +46,8 @@
 
 ## 工作流与陷阱
 
+- **项目工作台与导航（2026-12-27）**　列表与卡片共用项目分页结果和详情链接，视图偏好只存布局值。负责人、行业、模块选项走独立全量分页，加载或失败时仍允许名称、企业代号和状态筛选。窄屏菜单的开合不写入桌面侧栏折叠偏好。
+
 - 变更走 feature 分支 → push fork → PR → 4 个 CI job 全绿（desktop / server-tests / secrets-scan[gitleaks] / pseudonymization）→ 合并 → ff 本地 main → 删分支。
 - CI 跑 Ubuntu：Windows-only 代码路径（schtasks、wsl、盘符）必须做成可注入/可 mock，测试显式传 platform。
 - 本机 Windows/Git Bash；docker 经 `wsl -d Ubuntu-24.04 -- docker …`（配 `MSYS_NO_PATHCONV=1`）。
