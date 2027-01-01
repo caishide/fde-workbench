@@ -187,6 +187,52 @@ def test_ontology_skill_v13_retest_triage_pins() -> None:
     assert len(text) > len(_ONTOLOGY_V1_2[4])
 
 
+def test_ontology_skill_v14_type_dialect_and_channel_pins() -> None:
+    """2026-12-25 P0-1 优化轮第二轮（MiniMax 合并口径 35/42，剩余 7 条归因）：
+    v1.4 文本钉——
+    ① 证据七键类型：conflicts/unresolved_questions 必须字符串数组、confidence
+       必须 0–1 数字（377 次 payload_schema conflicts 类型违规的根修）；
+    ② 回执逐条消化：同 check 两轮未消=改法未命中，禁换 entity_type/entity_key
+       回避；update_missing 键名逐字取材料已绑定本体摘要；
+    ③ logic expression 方言：单层 input.<字段>，禁多级点链/any/exists/lambda/
+       赋值号；param.* 对应关系写 description 不进表达式（T1-02 表达式违规链）；
+    ④ object_type_missing 并列提交对象 create 候选（inference + 待决声明）；
+    ⑤ 终答收尾：正文不得再含 <invoke>/<tool_call> 工具标记（T1-01-2 裸 XML
+       泄漏）；
+    ⑥ v1.3 基座保留（v1.3 标记计数不丢）+ v1.3 指纹存档是 v1.4 文本前缀。"""
+    text = _instructions()
+    # ① 证据七键类型
+    assert "证据七键类型（v1.4）" in text
+    assert "字符串数组" in text
+    assert "Input should be a valid list" in text
+    assert "0–1 的数字" in text
+    assert "risk_level 只取 low/medium/critical" in text
+    # ② 回执逐条消化
+    assert "回执逐条消化（v1.4）" in text
+    assert "改法未命中" in text
+    assert "不要换 entity_type" in text
+    assert "update_missing" in text and "逐字取材料" in text
+    # ③ 表达式方言
+    assert "表达式方言（v1.4）" in text
+    assert "input.<字段>" in text
+    assert "多级点链" in text
+    for banned in ("any", "exists", "lambda"):
+        assert banned in text, f"表达式方言缺禁用调用 {banned!r}"
+    assert "不写进表达式" in text
+    # ④ 对象缺失并列提交
+    assert "对象缺失并列提交（v1.4）" in text
+    assert "object_type_missing" in text
+    # ⑤ 终答收尾
+    assert "终答收尾（v1.4）" in text
+    assert "<invoke>" in text
+    # ⑥ v1.3 基座保留 + v1.3 指纹存档（供 v1.3 库种子升级），且是 v1.4 文本前缀
+    assert text.count("（v1.3）") == 6
+    from fde_api.control.builtin_skills import _ONTOLOGY_V1_3
+    assert _ONTOLOGY_V1_3[0] == SKILL_KEY
+    assert _ONTOLOGY_V1_3[4] == text[: len(_ONTOLOGY_V1_3[4])]
+    assert len(text) > len(_ONTOLOGY_V1_3[4])
+
+
 def test_ontology_skill_seeded_published_and_visible_by_level(db_session):
     """种子落库 + 分档可见性：manager 档（含 ontology.read）可见，viewer 档不可见
     （mcp_gateway._skills 按 required_capabilities ⊆ allowed 过滤的全真链）。"""

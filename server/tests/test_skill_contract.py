@@ -120,7 +120,7 @@ def _expected_seed_manifest(key: str, capabilities: list[str]) -> dict[str, Any]
     version = (
         "1.2.0" if key in _SOLUTION_SKILLS
         else "1.1.4" if key in _LCSC_V1
-        else "1.3.0" if key == "ontology-candidate-engineering"  # 2026-12-21 v1.3
+        else "1.4.0" if key == "ontology-candidate-engineering"  # 2026-12-25 优化轮第二轮 v1.4
         else "1.0.0"
     )
     return {"version": version, "source": "fde-workbench", "read_only": "workbench.write" not in capabilities}
@@ -135,7 +135,7 @@ def test_builtin_seed_manifest_rule_pinned():
     # 版本分档口径钉：四类互不混淆（solution 腿 / lcsc 腿 / ontology v1.1 / 其余基线）
     assert _expected_seed_manifest("delivery-scope-documents", ["project.read"])["version"] == "1.2.0"
     assert _expected_seed_manifest("lcsc-browser-baseline", [])["version"] == "1.1.4"
-    assert _expected_seed_manifest("ontology-candidate-engineering", ["ontology.read"])["version"] == "1.3.0"
+    assert _expected_seed_manifest("ontology-candidate-engineering", ["ontology.read"])["version"] == "1.4.0"
     assert _expected_seed_manifest("workbench-help", [])["version"] == "1.0.0"
 
 

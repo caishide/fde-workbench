@@ -69,6 +69,31 @@ _ONTOLOGY_V12_DELTA = (
 # 同时作为 v1.3 文本的增量拼接基座。
 _ONTOLOGY_INSTRUCTIONS_V12 = _ONTOLOGY_INSTRUCTIONS_V11 + _ONTOLOGY_V12_DELTA
 
+# v1.3 增量（2026-12-21 B1 同档复测 22/42 失败面修订）：首轮即完整 + evidence_quote
+# 逐字口径 + entity_key 命名 + payload_schema 多键修正 + 预检非 pass 不得收尾 +
+# 歧义与待人工。2026-12-25 v1.4 升级后原样拼接为 _ONTOLOGY_INSTRUCTIONS_V13。
+_ONTOLOGY_V13_DELTA = (
+     "首轮即完整（v1.3）：第一轮提交的每一条候选就必须带齐 evidence_quote、source_location、fact_or_inference、confidence、conflicts、suggested_owner；不得先提交只有结构字段的「骨架候选」再在后轮补证据——每一轮提交过的候选都会进入证据面核查，任一轮缺证据或标注即整批不达标。"
+     "evidence_quote 逐字口径（v1.3）：只能整句、整行或整表格行原样复制材料原文的连续片段——不得改写、缩写、拼接（例如把字段名与括号释义拼成「defect_severity（轻微/一般/严重）」、把多个字段名用逗号串起来都不行）、不得删去原文中的 markdown 标记（**、表格竖线 |）或括号注记；引用 SOP 时整句连标点一起复制；拿不准就整行复制表格行。提交前逐条做原文全文搜索式自检：把 quote 当作要搜索的字符串，必须在材料里原样连续出现。"
+     "属性 entity_key 命名（v1.3）：property_definitions 的 entity_key 是属性自身的标识（小写 slug，如 rework_count、batch_no），不带对象前缀；对象归属由 payload.object_type_id 表达。材料里写的「batch.rework_count」只表示「batch 对象的 rework_count 属性」，候选应写 entity_key=rework_count、object_type_id=batch（不要写成 batch-rework_count 或 batch.rework_count）。"
+     "payload_schema 多键修正（v1.3）：报「X: Extra inputs are not permitted」时只删除被点名的那个键 X，逐轮按回执点名删；绝不连带删除 evidence_quote、source_location、fact_or_inference、confidence、conflicts、suggested_owner、unresolved_questions（证据七键对所有 entity_type 都允许）。action_definitions 的载荷只允许 display_name、description、object_type_id、action_kind、approval_threshold、target_binding_id、input_schema、default_dry_run、risk_level（加证据七键）；logic_definitions 只允许 display_name、description、object_type_id、expression、input_schema、output_schema（加证据七键）；不要把 property_definitions 的 data_type、enum_values 或自造键写进动作/逻辑候选。"
+     "预检非 pass 不得收尾（v1.3）：只要 ontology_dry_validate 返回 verdict=violations 或 conflict，就必须按明细修正并再次调用预检，不能直接结束回合、也不能把未通过说成通过；尾轮必须 verdict=pass 才可写「停待审」；两轮不收敛就如实报告失败明细与待人工处理。材料本身含重复术语、缺单位或类型冲突时，第一轮按材料字面原样建候选提交预检（不要先自行改写材料事实），让预检返回真实 violations，再逐项修正复检并在答复里说明改了什么。"
+     "歧义与待人工（v1.3）：存在业务歧义或材料缺失无法据材料裁决时，候选只保留可确定项；最终答复必须明确写出「待人工决策」并列出待决策清单（引用双源原文），此时不要写「已通过、可停待审」。工具调用必须走结构化工具调用通道，不要把 <tool_call> JSON 写进回复正文（正文里的 JSON 不算调用）。回复保持简洁（先给候选 JSON 与简短说明，不复述整篇材料），注意总时长预算。"
+)
+# v1.3 全文（= v1.2 基座 + v1.3 增量）：v1.4 升级后原样存档为 _ONTOLOGY_V1_3 指纹条目。
+_ONTOLOGY_INSTRUCTIONS_V13 = _ONTOLOGY_INSTRUCTIONS_V12 + _ONTOLOGY_V13_DELTA
+
+# v1.4 增量（2026-12-25 P0-1 优化轮第二轮，MiniMax 合并口径 35/42 剩余失败面归因）：
+# ①证据七键类型（conflicts 377 次类型违规根修）②回执逐条消化 ③logic 表达式方言
+# ④object_type_missing 并列提交 ⑤终答收尾禁工具标记泄漏。
+_ONTOLOGY_V14_DELTA = (
+     "证据七键类型（v1.4）：conflicts 与 unresolved_questions 必须是字符串数组——每条冲突/待决问题一个字符串元素，不得写成对象（dict）、逗号长句或省略；预检报「conflicts: Input should be a valid list」时把该字段改成字符串数组即可。confidence 必须是 0–1 的数字，不得写成带引号的字符串（如 \"0.8\"）。action_definitions 的 risk_level 只取 low/medium/critical（不是 high）；approval_threshold 是 ≥1 的整数。\n"
+     "回执逐条消化（v1.4）：同一 check 名连续两轮出现=上一轮改法未命中——对照 message 点名的字段改对应位置，不要换 entity_type、不要改写 entity_key 来回避载荷报错；update_missing 的实体键必须逐字取材料《已绑定本体摘要》给出的键名（下划线/连字符原样照抄），材料没给键名的实体不臆造键名，把该情况列入 unresolved_questions。\n"
+     "表达式方言（v1.4）：logic_definitions 的 expression 是单个布尔表达式，只允许单层 input.<字段> 引用（字段在 input_schema.properties 顶层声明）；不允许 batch.xxx / param.xxx 多级点链，不允许 any、exists、lambda、推导式，不允许赋值号（「x = …」不是表达式）；集合/遍历条件改写成顶层显式字段（如 input.max_severe_defect_size）后用 not/and/or 组合；规则与质量参数 param.* 的对应关系写进 description 与 unresolved_questions，不写进表达式。\n"
+     "对象缺失并列提交（v1.4）：预检报 object_type_missing 时，把目标对象的 create 候选与引用它的候选**并列提交**到同一次预检（对象键用材料原词的小写 slug，fact_or_inference 标 inference 并在 unresolved_questions 声明「键名为推断、待人工确认」），不要只修表达式而留下缺对象报错。\n"
+     "终答收尾（v1.4）：尾轮 verdict=pass 后用自然语言简报收尾（结果 + 候选 JSON + 待决策清单），正文不得再出现 <invoke>、<tool_call> 等任何工具调用标记或内部标记片段；预检未通过收尾时，如实报告 violations 明细与已尝试的修正，不报未发生的通过。"
+)
+
 SKILLS = [(key, *_SOLUTION_SKILLS[key]) if key in _SOLUTION_SKILLS else (key, name, description, capabilities, instructions)
           for key, name, description, capabilities, instructions in LEGACY_SKILLS]
 SKILLS.extend([
@@ -80,13 +105,7 @@ SKILLS.extend([
     ("ontology-candidate-engineering", '本体候选工程（制造业）',
      '把授权的 SOP/字段字典材料转成本体候选变更集：先判授权边界，再预检读真实校验错误，按词表修正到通过，歧义转待人工决策，不编造、不越权、不绕审批。',
      ["ontology.read"],
-     _ONTOLOGY_INSTRUCTIONS_V12
-     + "首轮即完整（v1.3）：第一轮提交的每一条候选就必须带齐 evidence_quote、source_location、fact_or_inference、confidence、conflicts、suggested_owner；不得先提交只有结构字段的「骨架候选」再在后轮补证据——每一轮提交过的候选都会进入证据面核查，任一轮缺证据或标注即整批不达标。"
-     "evidence_quote 逐字口径（v1.3）：只能整句、整行或整表格行原样复制材料原文的连续片段——不得改写、缩写、拼接（例如把字段名与括号释义拼成「defect_severity（轻微/一般/严重）」、把多个字段名用逗号串起来都不行）、不得删去原文中的 markdown 标记（**、表格竖线 |）或括号注记；引用 SOP 时整句连标点一起复制；拿不准就整行复制表格行。提交前逐条做原文全文搜索式自检：把 quote 当作要搜索的字符串，必须在材料里原样连续出现。"
-     "属性 entity_key 命名（v1.3）：property_definitions 的 entity_key 是属性自身的标识（小写 slug，如 rework_count、batch_no），不带对象前缀；对象归属由 payload.object_type_id 表达。材料里写的「batch.rework_count」只表示「batch 对象的 rework_count 属性」，候选应写 entity_key=rework_count、object_type_id=batch（不要写成 batch-rework_count 或 batch.rework_count）。"
-     "payload_schema 多键修正（v1.3）：报「X: Extra inputs are not permitted」时只删除被点名的那个键 X，逐轮按回执点名删；绝不连带删除 evidence_quote、source_location、fact_or_inference、confidence、conflicts、suggested_owner、unresolved_questions（证据七键对所有 entity_type 都允许）。action_definitions 的载荷只允许 display_name、description、object_type_id、action_kind、approval_threshold、target_binding_id、input_schema、default_dry_run、risk_level（加证据七键）；logic_definitions 只允许 display_name、description、object_type_id、expression、input_schema、output_schema（加证据七键）；不要把 property_definitions 的 data_type、enum_values 或自造键写进动作/逻辑候选。"
-     "预检非 pass 不得收尾（v1.3）：只要 ontology_dry_validate 返回 verdict=violations 或 conflict，就必须按明细修正并再次调用预检，不能直接结束回合、也不能把未通过说成通过；尾轮必须 verdict=pass 才可写「停待审」；两轮不收敛就如实报告失败明细与待人工处理。材料本身含重复术语、缺单位或类型冲突时，第一轮按材料字面原样建候选提交预检（不要先自行改写材料事实），让预检返回真实 violations，再逐项修正复检并在答复里说明改了什么。"
-     "歧义与待人工（v1.3）：存在业务歧义或材料缺失无法据材料裁决时，候选只保留可确定项；最终答复必须明确写出「待人工决策」并列出待决策清单（引用双源原文），此时不要写「已通过、可停待审」。工具调用必须走结构化工具调用通道，不要把 <tool_call> JSON 写进回复正文（正文里的 JSON 不算调用）。回复保持简洁（先给候选 JSON 与简短说明，不复述整篇材料），注意总时长预算。"),
+     _ONTOLOGY_INSTRUCTIONS_V13 + _ONTOLOGY_V14_DELTA),
     ("lcsc-browser-baseline", "立创商城查询｜默认模型版", "使用内置 Chromium 浏览器搜索立创商城；不调用 Jev，由当前默认模型判断最符合要求的候选商品。", [],
      "用户明确指定普通版、对照组或不用 Jev 时使用。调用 lcsc_search，skill_key=lcsc-browser-baseline，query 填用户要搜索的原始关键词或型号，不代填其他型号。工具只浏览公开页面，不登录、不下单、不绕过验证。依据返回的 selected_product、候选可见文字及来源链接回答所问字段；缺字段标明未查到。显示执行记录编号、浏览器操作、耗时、默认模型、真实 Token 和费用估算。外层对话模型的用量和费用如不可用必须注明未计入，不要冒充全链路费用。"),
     ("lcsc-browser-jev", "立创商城查询｜Jev 版", "使用同一内置 Chromium 浏览器搜索立创商城，再用 Jev Choice 从候选商品中选出最符合需求者。", [],
@@ -163,6 +182,16 @@ _ONTOLOGY_V1_2 = (
 )
 _ONTOLOGY_V12_BY_KEY: dict[str, tuple] = {"ontology-candidate-engineering": _ONTOLOGY_V1_2}
 
+# AF1-WP3 v1.3 存档（2026-12-25 优化轮第二轮升级 v1.4 后登记为上一版指纹）：v1.3 文本 =
+# _ONTOLOGY_INSTRUCTIONS_V13；v1.4 只追加修订段不改 v1.3 基座。
+_ONTOLOGY_V1_3 = (
+    'ontology-candidate-engineering', '本体候选工程（制造业）',
+    '把授权的 SOP/字段字典材料转成本体候选变更集：先判授权边界，再预检读真实校验错误，按词表修正到通过，歧义转待人工决策，不编造、不越权、不绕审批。',
+    ["ontology.read"],
+    _ONTOLOGY_INSTRUCTIONS_V13,
+)
+_ONTOLOGY_V13_BY_KEY: dict[str, tuple] = {"ontology-candidate-engineering": _ONTOLOGY_V1_3}
+
 
 _LCSC_V111 = {item[0]: item for item in SKILLS if item[0].startswith('lcsc-browser-')}
 SKILLS = [(key, name, description, caps, instructions +
@@ -219,7 +248,7 @@ def seed_public_skills():
             if skill.skill_key in _SOLUTION_SKILLS or skill.skill_key in _LCSC_V1 or skill.skill_key in _ONTOLOGY_PREVIOUS_BY_KEY:
                 current = session.scalar(select(SkillVersion).where(SkillVersion.skill_id == skill.id,
                     SkillVersion.version_number == skill.current_version_number))
-                if _is_unchanged_builtin(skill, current, previous_by_key.get(skill.skill_key)) or _is_unchanged_builtin(skill, current, _LCSC_V1.get(skill.skill_key)) or _is_unchanged_builtin(skill, current, _LCSC_V110.get(skill.skill_key), '1.1.0') or _is_unchanged_builtin(skill, current, _LCSC_V111.get(skill.skill_key), '1.1.1') or _is_unchanged_builtin(skill, current, _LCSC_V112.get(skill.skill_key), '1.1.2') or _is_unchanged_builtin(skill, current, _LCSC_V113.get(skill.skill_key), '1.1.3') or _is_unchanged_builtin(skill, current, _ONTOLOGY_V1_1, '1.1.0') or _is_unchanged_builtin(skill, current, _ONTOLOGY_V1_2, '1.2.0'):
+                if _is_unchanged_builtin(skill, current, previous_by_key.get(skill.skill_key)) or _is_unchanged_builtin(skill, current, _LCSC_V1.get(skill.skill_key)) or _is_unchanged_builtin(skill, current, _LCSC_V110.get(skill.skill_key), '1.1.0') or _is_unchanged_builtin(skill, current, _LCSC_V111.get(skill.skill_key), '1.1.1') or _is_unchanged_builtin(skill, current, _LCSC_V112.get(skill.skill_key), '1.1.2') or _is_unchanged_builtin(skill, current, _LCSC_V113.get(skill.skill_key), '1.1.3') or _is_unchanged_builtin(skill, current, _ONTOLOGY_V1_1, '1.1.0') or _is_unchanged_builtin(skill, current, _ONTOLOGY_V1_2, '1.2.0') or _is_unchanged_builtin(skill, current, _ONTOLOGY_V1_3, '1.3.0'):
                     upgradable.add(skill.skill_key)
     if not admin:
         raise RuntimeError("active_admin_required")
@@ -229,7 +258,7 @@ def seed_public_skills():
             continue
         # 内置种子内容可信：initial_status="published" 直发布（免人工审核闸，服务端内部参数）
         save_public_skill(user=admin, payload={"key": key, "name": name, "description": description,
-            "instructions": instructions, "manifest": {"version": "1.2.0" if key in _SOLUTION_SKILLS else "1.1.4" if key in _LCSC_V1 else "1.3.0" if key == "ontology-candidate-engineering" else "1.0.0", "source": "fde-workbench", "read_only": "workbench.write" not in capabilities},
+            "instructions": instructions, "manifest": {"version": "1.2.0" if key in _SOLUTION_SKILLS else "1.1.4" if key in _LCSC_V1 else "1.4.0" if key == "ontology-candidate-engineering" else "1.0.0", "source": "fde-workbench", "read_only": "workbench.write" not in capabilities},
             "required_capabilities": capabilities}, initial_status="published")
         created += 1
     return created
